@@ -1,6 +1,9 @@
 package monkey1
 
+import monkey1.parsers.openRootFile
+
 fun main() {
+
     //    "PrimaryVertex",
     //    "BmnGlobalTrack",
     //    "StsVector",
@@ -10,10 +13,7 @@ fun main() {
     //    "BmnCSCHit",
     //    "BmnGemStripHit",
     //    "BmnSiliconHit"
-    val metaEvent = rootEventToMeta(
 
-    )
-
-    File("").writeText(metaEvent.toString())
+    val rootfile = openRootFile("file")
 
 }
