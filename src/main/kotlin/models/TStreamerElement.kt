@@ -1,5 +1,8 @@
 package monkey1.models
 
+import space.kscience.dataforge.meta.Meta
+import space.kscience.dataforge.meta.MetaRepr
+
 class TStreamerElement(
     val elementClass: String,
     val tObject: TObject,
@@ -16,5 +19,21 @@ class TStreamerElement(
     val fCountClass: String = "",
     val fSTLtype: Int = 0,
     val fCtype: Int = 0
-) {
+) : MetaRepr {
+
+    override fun toMeta(): Meta = Meta {
+        "elementClass" put elementClass
+        "fName" put fName
+        "fTitle" put fTitle
+        "fType" put fType
+        "fSize" put fSize
+        "fArrayLength" put fArrayLength
+        "fArrayDim" put fArrayDim
+        "fTypeName" put fTypeName
+        if (fBaseVersion != 0) "fBaseVersion" put fBaseVersion
+        if (fCountName.isNotEmpty()) "fCountName" put fCountName
+        if (fCountClass.isNotEmpty()) "fCountClass" put fCountClass
+        if (fSTLtype != 0) "fSTLtype" put fSTLtype
+        if (fCtype != 0) "fCtype" put fCtype
+    }
 }

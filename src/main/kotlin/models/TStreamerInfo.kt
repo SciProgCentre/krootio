@@ -1,5 +1,8 @@
 package monkey1.models
 
+import space.kscience.dataforge.meta.Meta
+import space.kscience.dataforge.meta.MetaRepr
+
 class TStreamerInfo(
     val tObject: TObject,
     val fName: String,
@@ -7,4 +10,14 @@ class TStreamerInfo(
     val fChecksum: UInt,
     val fClassVersion: Int,
     val fElements: List<TStreamerElement>
-)
+) : MetaRepr {
+    override fun toMeta(): Meta = Meta {
+        "fName" put fName
+        "fTitle" put fTitle
+        "fChecksum" put fChecksum.toLong()
+        "fClassVersion" put fClassVersion
+        "fElements" put Meta {
+            fElements.forEachIndexed { i, el -> "e$i" put el.toMeta() }
+        }
+    }
+}

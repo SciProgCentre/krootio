@@ -9,12 +9,13 @@ package monkey1.parsers
 
 import monkey1.models.TStreamerInfo
 import monkey1.models.TStreamerElement
+import monkey1.utils.Cursor
 
 /** ROOT data type layout constants for TBuffer binary serialization */
 private object DataTypes {
 
     // Primitive data types (IDs 0-19)
-    const val kBase = 0; const val kChar = 1; const val kShort = 2; const val kInt = 3; const val kLong = 4
+    const val kChar = 1; const val kShort = 2; const val kInt = 3; const val kLong = 4
     const val kFloat = 5; const val kCounter = 6; const val kCharStar = 7; const val kDouble = 8
     const val kDouble32 = 9; const val kLegacyChar = 10; const val kUChar = 11; const val kUShort = 12
     const val kUInt = 13; const val kULong = 14; const val kBits = 15; const val kLong64 = 16
@@ -78,97 +79,39 @@ private class ObjectVersion(
     val isForeign: Boolean get() = checksum != null
 }
 
-
 class ObjectStream(
-    private val rawData: ByteArray,
+    private val data: ByteArray,
     private val tagOffset: Int,
     private val streamers: Map<String, TStreamerInfo>
 ) {
 
-    var pointer = 0
+    var cursor = Cursor(data)
 
     private val classMap = HashMap<Long, String>() // Saving class name by their ID to avoid re-reading
     private val objMap = HashMap<Long, Any?>() // Saving object name by their ID to avoid re-reading
 
-    /** === Primitives reading === */
-
-    private fun u8(): Int = rawData[pointer++].toInt() and 0xFF
-    private fun i8(): Byte = rawData[pointer++]
-
-    private fun i16(): Short {
-        val v = ((rawData[pointer].toInt() and 0xFF shl 8) or
-                (rawData[pointer + 1].toInt() and 0xFF))
-        pointer += 2
-        return v.toShort()
-    }
-
-    private fun u16(): Int = i16().toInt() and 0xFFFF
-
-    private fun i32(): Int {
-        var v = 0
-        repeat(4) { v = (v shl 8) or (rawData[pointer++].toInt() and 0xFF) }
-        return v
-    }
-
-    private fun u32L(): Long = i32().toLong() and 0xFFFFFFFF
-
-    private fun i64(): Long {
-        var v = 0L
-        repeat(8) { v = (v shl 8) or (rawData[pointer++].toLong() and 0xFF) }
-        return v
-    }
-
-    private fun f32(): Float = Float.fromBits(i32())
-    private fun f64(): Double = Double.fromBits(i64())
-
-    /** getting next 4 bytes without shifting the pointer */
-    private fun peekU32(): Long {
-        if (pointer + 4 > rawData.size) return 0L
-        var v = 0
-        for (i in 0 until 4) v = (v shl 8) or (rawData[pointer + i].toInt() and 0xFF)
-        return v.toLong() and 0xFFFFFFFF
-    }
-
-    private fun readTString(): String {
-        var length = u8()
-        if (length == 255) length = i32()
-        if (length == 0) return ""
-        val s = String(rawData, pointer, length, Charsets.ISO_8859_1)
-        return s
-    }
-
-    private fun readCString(): String {
-        val start = pointer
-        while (pointer < rawData.size && rawData[pointer] != 0.toByte()) pointer++
-        val s = String(rawData, start, (pointer - start), Charsets.ISO_8859_1)
-        pointer++
-        return s
-    }
-
-    /** === Headers processing === */
-
     /** Parses a ROOT object header from the stream
      * to extract its version, byte count, flags, and checksum */
     private fun version(allowChecksum: Boolean = false): ObjectVersion {
-        val start = pointer
-        val header32 = u32L()
+        val start = cursor.pointer
+        val header32 = cursor.u32L()
         val rawVersion: Int
         val byteCount: Int
         if ((header32 and kByteCountMask) != 0L && header32 != kNewClassTag) {
             byteCount = (header32 and kByteCountMask.inv()).toInt()
-            rawVersion = u16()
+            rawVersion = cursor.u16()
         } else {
-            pointer = start
+            cursor.pointer = start
             byteCount = 0
-            rawVersion = u16()
+            rawVersion = cursor.u16()
         }
 
         val memberWise = (rawVersion and kStreamedMemberWise) != 0
         val versionNumber = (rawVersion and kStreamedMemberWise.inv()).toShort()
 
         var checksum: Long? = null
-        if (allowChecksum && versionNumber <= 0 && byteCount > 0 && pointer + 4 <= rawData.size) {
-            checksum = u32L()
+        if (allowChecksum && versionNumber <= 0 && byteCount > 0 && cursor.pointer + 4 <= data.size) {
+            checksum = cursor.u32L()
         }
 
         return ObjectVersion(versionNumber, byteCount, start, memberWise, checksum)
@@ -176,19 +119,19 @@ class ObjectStream(
 
     /** Positions the stream pointer at the end of the specified object */
     private fun seekEnd(version: ObjectVersion) {
-        if (version.hasCount) pointer = version.end
+        if (version.hasCount) cursor.pointer = version.end
     }
 
     /** Attempts to skip the current object if its data layout is unrecognized
      * or not required for processing. */
     private fun skipObject(): Boolean {
-        val start = pointer
-        val header32 = u32L()
+        val start = cursor.pointer
+        val header32 = cursor.u32L()
         if ((header32 and kByteCountMask) != 0L && header32 != kNewClassTag) {
-            pointer = start + (header32 and kByteCountMask.inv()).toInt() + 4
+            cursor.pointer = start + (header32 and kByteCountMask.inv()).toInt() + 4
             return true
         }
-        pointer = start
+        cursor.pointer = start
         return false
     }
 
@@ -196,24 +139,24 @@ class ObjectStream(
 
     /** Deserializes TObject metadata from the stream into the attributes map */
     private fun readTObject(out: MutableMap<String, Any?>) {
-        out["@objVersion"] = i16().toInt() // Reads the class version of TObject
-        out["fUniqueID"] = i32().toLong() and 0xFFFFFFFF
+        out["@objVersion"] = cursor.i16().toInt() // Reads the class version of TObject
+        out["fUniqueID"] = cursor.i32().toLong() and 0xFFFFFFFF
         // Reads the system flags and explicitly sets the bit indicating the object is allocated on the heap
-        val flags = (i32().toLong() and 0xFFFFFFFF) or kIsOnHeap
+        val flags = (cursor.i32().toLong() and 0xFFFFFFFF) or kIsOnHeap
         out["fBits"] = flags
         // If the kIsReferenced bit is active, reads an additional 2-byte process ID (fPID) from the stream
-        if ((flags.toInt() and kIsReferenced) != 0) out["fPID"] = u16()
+        if ((flags.toInt() and kIsReferenced) != 0) out["fPID"] = cursor.u16()
     }
 
     private fun readTArray(className: String): Any {
-        val size = i32()
+        val size = cursor.i32()
         return when (className) {
-            "TArrayC" -> ByteArray(size) { i8() }
-            "TArrayS" -> ShortArray(size) { i16() }
-            "TArrayI" -> IntArray(size) { i32() }
-            "TArrayL", "TArrayL64" -> LongArray(size) { i64() }
-            "TArrayF" -> FloatArray(size) { f32() }
-            "TArrayD" -> DoubleArray(size) { f64() }
+            "TArrayC" -> ByteArray(size) { cursor.i8() }
+            "TArrayS" -> ShortArray(size) { cursor.i16() }
+            "TArrayI" -> IntArray(size) { cursor.i32() }
+            "TArrayL", "TArrayL64" -> LongArray(size) { cursor.i64() }
+            "TArrayF" -> FloatArray(size) { cursor.f32() }
+            "TArrayD" -> DoubleArray(size) { cursor.f64() }
             else -> error("Unknown class: $className")
         }
     }
@@ -223,13 +166,13 @@ class ObjectStream(
         val out = ArrayList<Any?>()
         try {
             readTObject(LinkedHashMap())
-            readTString()
-            val size = i32()
+            cursor.readTString()
+            val size = cursor.i32()
             repeat(size) {
                 out.add(readObjectAny())
                 if (version.version > 3) {
-                    val nchars = u8()
-                    if (nchars > 0) pointer += nchars
+                    val nchars = cursor.u8()
+                    if (nchars > 0) cursor.pointer += nchars
                 }
             }
         } catch (e: Exception) {
@@ -245,8 +188,8 @@ class ObjectStream(
         val out = ArrayList<Any?>()
         try {
             if (version.version > 2) readTObject(LinkedHashMap())
-            if (version.version > 1) readTString()
-            val size = i32()
+            if (version.version > 1) cursor.readTString()
+            val size = cursor.i32()
             repeat(size) { out.add(readObjectAny()) }
         } catch (e: Exception) {
 
@@ -262,9 +205,9 @@ class ObjectStream(
         out["@class"] = "TClonesArray"
         try {
             if (version.version > 2) readTObject(out)
-            if (version.version > 1) out["fName"] = readTString()
+            if (version.version > 1) out["fName"] = cursor.readTString()
 
-            var classVersion = readTString()
+            var classVersion = cursor.readTString()
             val semicolonIndex = classVersion.lastIndexOf(';')
             if (semicolonIndex > 0) {
                 out["elementVersion"] = classVersion.substring(semicolonIndex + 1).toIntOrNull() ?: 0
@@ -272,10 +215,10 @@ class ObjectStream(
             }
             out["@elementClass"] = classVersion
 
-            var size = i32()
+            var size = cursor.i32()
             // Unpacks the true element count by reversing the negative sign used by ROOT as a structural flag
             if (size < 0) size = -size
-            out["fLowerBound"] = i32()
+            out["fLowerBound"] = cursor.i32()
 
             if (version.memberWise) {
                 out["@memberwise"] = true
@@ -303,22 +246,22 @@ class ObjectStream(
         out["@class"] = "TBasket"
 
         // header
-        out["fNbytes"] = i32()
-        val keyVersion = i16().toInt() and 0xFFFF
-        out["fObjlen"] = i32()
-        out["fDatime"] = i32()
-        out["fKeylen"] = i16().toInt() and 0xFFFF
-        out["fCycle"] = i16().toInt() and 0xFFFF
+        out["fNbytes"] = cursor.i32()
+        val keyVersion = cursor.i16().toInt() and 0xFFFF
+        out["fObjlen"] = cursor.i32()
+        out["fDatime"] = cursor.i32()
+        out["fKeylen"] = cursor.i16().toInt() and 0xFFFF
+        out["fCycle"] = cursor.i16().toInt() and 0xFFFF
         val large = keyVersion > 1000
-        out["fSeekKey"] = if (large) i64() else i32().toLong()
-        out["fSeekPdir"] = if (large) i64() else i32().toLong()
+        out["fSeekKey"] = if (large) cursor.i64() else cursor.i32().toLong()
+        out["fSeekPdir"] = if (large) cursor.i64() else cursor.i32().toLong()
 
         /** Reads a short Pascal-style string native to TKey headers */
         fun keyString(): String {
-            val size = u8()
+            val size = cursor.u8()
             if (size == 0) return ""
-            val s = String(rawData, pointer, size, Charsets.ISO_8859_1)
-            pointer += size
+            val s = String(data, cursor.pointer, size, Charsets.ISO_8859_1)
+            cursor.pointer += size
             return s
         }
 
@@ -327,12 +270,12 @@ class ObjectStream(
         out["fTitle"] = keyString()
 
         // tbasket fields
-        out["@basketVersion"] = i16().toInt()
-        out["fBufferSize"] = i32()
-        out["fNevBufSize"] = i32() // Number of Events Buffer Size
-        out["fNewBuf"] = i32() // Number of Events Buffer
-        out["fLast"] = i32()
-        out["fHeaderOnly"] = u8()
+        out["@basketVersion"] = cursor.i16().toInt()
+        out["fBufferSize"] = cursor.i32()
+        out["fNevBufSize"] = cursor.i32() // Number of Events Buffer Size
+        out["fNewBuf"] = cursor.i32() // Number of Events Buffer
+        out["fLast"] = cursor.i32()
+        out["fHeaderOnly"] = cursor.u8()
 
         out["@partial"] = true
 
@@ -353,20 +296,20 @@ class ObjectStream(
 
     private fun readStdString(): String {
         val version = version()
-        val s = readTString()
+        val s = cursor.readTString()
         seekEnd(version)
         return s
     }
 
     private fun readStlStringElement(): String {
-        val peek = peekU32()
+        val peek = cursor.peekU32()
         return if ((peek and kByteCountMask) != 0L && peek != kNewClassTag) {
             val version = version()
-            val str = readTString()
+            val str = cursor.readTString()
             seekEnd(version)
             str
         } else {
-            readTString()
+            cursor.readTString()
         }
     }
 
@@ -398,7 +341,7 @@ class ObjectStream(
             val ctype = element.fCtype
             val elementClass = stlElementType(element.fTypeName)
 
-            val size = i32()
+            val size = cursor.i32()
 
             when (ctype) {
                 // Primitive data types
@@ -433,13 +376,13 @@ class ObjectStream(
 
     /** Deserializes a ROOT object or shared pointer */
     private fun readObjectAny(): Any? {
-        val localStart = pointer
-        val beg = pointer.toLong() + tagOffset
+        val localStart = cursor.pointer
+        val beg = cursor.pointer.toLong() + tagOffset
 
         // Header field, which keep byte counts OR special tags
         // Called "bcnt" in the ROOT framework. As some other variables, we renamed it for better understanding
-        val tagHeader = u32L()
-        val afterTagsHeader = pointer.toLong() + tagOffset
+        val tagHeader = cursor.u32L()
+        val afterTagsHeader = cursor.pointer.toLong() + tagOffset
 
         val tag: Long
         val byteCount: Int
@@ -449,7 +392,7 @@ class ObjectStream(
             byteCount = 0
         } else {
             byteCount = (tagHeader and kByteCountMask.inv()).toInt()
-            tag = u32L()
+            tag = cursor.u32L()
         }
 
         // If the kClassMask bit is SET, the tag describes a class schema/type name.
@@ -471,7 +414,7 @@ class ObjectStream(
         }
 
         val className: String? = if (tag == kNewClassTag) {
-            val className = readCString()
+            val className = cursor.readCString()
             // Register this class name in the metadata cache map under its absolute stream memory offset key
             classMap.putIfAbsent(
                 if (byteCount > 0) afterTagsHeader + kMapOffset else beg + kMapOffset, className
@@ -511,7 +454,7 @@ class ObjectStream(
         }
 
         // If there are remaining bytes after reading all objects
-        if (byteCount > 0) pointer =
+        if (byteCount > 0) cursor.pointer =
             localStart + byteCount + Int.SIZE_BYTES // Int.SIZE_BYTES because 32 byteCountHeader
 
         objMap[beg + kMapOffset] = obj
@@ -520,22 +463,20 @@ class ObjectStream(
     }
 
     /**
-     * Parses a single object of class [className], starting at the current
-     * position in the byte array that was passed to the ObjectStream constructor.
+     * Parses a single object of class [className].
      *
-     * @param className the ROOT class name as it's written in the
-     *        file, e.g. "TH1F", "TTree", "TObjArray".
+     * @param className as it's written in the file, e.g. "TH1F", "TTree", "TObjArray".
      * @return depending on the class:
-     *         - Map<String, Any?> - for ordinary objects: key is the field name,
+     *         - Map<String, Any?> for ordinary objects: key is the field name,
      *           value is the field itself;
-     *         - String — for TString and string wrappers like TObjString;
-     *         - List<*> — for TList, TObjArray, TClonesArray;
-     *         - FloatArray/DoubleArray/IntArray etc. — for TArray* classes;
-     *         - null — if the stream held a null pointer.
+     *         - String for TString and string wrappers like TObjString;
+     *         - List<*> for TList, TObjArray, TClonesArray;
+     *         - FloatArray/DoubleArray/IntArray etc. for TArray* classes;
+     *         - null if the stream held a null pointer.
      */
     fun readClass(className: String): Any? {
         return when (className) {
-            "TString" -> readTString()
+            "TString" -> cursor.readTString()
             "string", "std::string" -> readStdString()
             in TARRAY_CLASSES -> readTArray(className)
             "TList", "THashList" -> readTList()
@@ -624,13 +565,13 @@ class ObjectStream(
             // Processes variable-length arrays driven by a separate length counter attribute.
             elementType in (DataTypes.kOffsetP + DataTypes.kChar)..(DataTypes.kOffsetP + DataTypes.kFloat16) -> {
                 val base = elementType - DataTypes.kOffsetP
-                val flag = u8()
+                val flag = cursor.u8()
                 val size = if (flag == 0) 0 else (out[element.fCountName] as? Number)?.toInt() ?: 0
                 out[element.fName] = readCountedArray(base, size)
             }
 
             // Deserializes standard optimized framework-native string types.
-            elementType == DataTypes.kTString -> out[element.fName] = readTString()
+            elementType == DataTypes.kTString -> out[element.fName] = cursor.readTString()
 
             // Extracts generic core object layout tracking properties.
             elementType == DataTypes.kTObject -> {
@@ -675,7 +616,7 @@ class ObjectStream(
             el.fName == "TObject" -> readTObject(out)
 
             // Decodes inherited native optimized framework string structures.
-            el.fName == "TString" -> out["fString"] = readTString()
+            el.fName == "TString" -> out["fString"] = cursor.readTString()
 
             // Routes standard flat primitive memory array layouts based on class prefix naming.
             el.fName.startsWith("TArray") -> out["fArray"] = readTArray(el.fName)
@@ -686,12 +627,12 @@ class ObjectStream(
 
                 // Checks for specific legacy metadata layouts (Version 0 descriptors) that require lookahead alignment.
                 if (info != null && info.fClassVersion == 0 && el.fName != "THashList") {
-                    if (pointer + 4 <= rawData.size) {
+                    if (cursor.pointer + 4 <= data.size) {
                         // Performs a non-advancing 32-bit big-endian lookahead (peek) from the raw byte buffer.
-                        val peek = ((rawData[pointer].toInt() and 0xFF).toLong() shl 24) or
-                                ((rawData[pointer + 1].toInt() and 0xFF).toLong() shl 16) or
-                                ((rawData[pointer + 2].toInt() and 0xFF).toLong() shl 8) or
-                                (rawData[pointer + 3].toInt() and 0xFF).toLong()
+                        val peek = ((data[cursor.pointer].toInt() and 0xFF).toLong() shl 24) or
+                                ((data[cursor.pointer + 1].toInt() and 0xFF).toLong() shl 16) or
+                                ((data[cursor.pointer + 2].toInt() and 0xFF).toLong() shl 8) or
+                                (data[cursor.pointer + 3].toInt() and 0xFF).toLong()
 
                         // If the lookahead header matches a sized frame block, consume the version descriptor bytes.
                         if ((peek and kByteCountMask) != 0L && peek != kNewClassTag) {
@@ -713,8 +654,8 @@ class ObjectStream(
     }
 
     /**
-    * Reads a variable-length array of primitive values from the stream.
-    */
+     * Reads a variable-length array of primitive values from the stream.
+     */
     private fun readCountedArray(base: Int, size: Int): List<Any> {
         if (size <= 0) return emptyList()
 
@@ -725,8 +666,8 @@ class ObjectStream(
 
             // If reading full 8-byte blocks exceeds the allocated structure boundary, but 4-byte fields
             // fit precisely, fall back to reading the data stream as 32-bit integers upcast to Long.
-            if (pointer + need8 > currentDeclaredEnd && pointer + need4 <= currentDeclaredEnd) {
-                return List(size) { i32().toLong() }
+            if (cursor.pointer + need8 > currentDeclaredEnd && cursor.pointer + need4 <= currentDeclaredEnd) {
+                return List(size) { cursor.i32().toLong() }
             }
         }
 
@@ -738,23 +679,23 @@ class ObjectStream(
      * Decodes a single scalar primitive value from the binary stream based on its type code.
      */
     private fun readBasic(t: Int): Any = when (t) {
-        DataTypes.kChar, DataTypes.kLegacyChar -> i8()
-        DataTypes.kShort -> i16()
-        DataTypes.kInt, DataTypes.kCounter -> i32()
-        DataTypes.kLong, DataTypes.kLong64, DataTypes.kULong, DataTypes.kULong64 -> i64()
-        DataTypes.kFloat -> f32()
-        DataTypes.kDouble -> f64()
-        DataTypes.kDouble32 -> f32().toDouble()
+        DataTypes.kChar, DataTypes.kLegacyChar -> cursor.i8()
+        DataTypes.kShort -> cursor.i16()
+        DataTypes.kInt, DataTypes.kCounter -> cursor.i32()
+        DataTypes.kLong, DataTypes.kLong64, DataTypes.kULong, DataTypes.kULong64 -> cursor.i64()
+        DataTypes.kFloat -> cursor.f32()
+        DataTypes.kDouble -> cursor.f64()
+        DataTypes.kDouble32 -> cursor.f32().toDouble()
         DataTypes.kCharStar -> {
-            val size = i32()
-            if (size <= 0) "" else String(rawData, pointer, size, Charsets.ISO_8859_1)
-                .also { pointer += size }
+            val size = cursor.i32()
+            if (size <= 0) "" else String(data, cursor.pointer, size, Charsets.ISO_8859_1)
+                .also { cursor.pointer += size }
         }
-        DataTypes.kUChar -> u8()
-        DataTypes.kUShort -> u16()
-        DataTypes.kUInt, DataTypes.kBits -> i32().toLong() and 0xFFFFFFFFL
-        DataTypes.kBool -> u8() != 0
-        DataTypes.kFloat16 -> Float.fromBits(u16() shl 16)
+        DataTypes.kUChar -> cursor.u8()
+        DataTypes.kUShort -> cursor.u16()
+        DataTypes.kUInt, DataTypes.kBits -> cursor.i32().toLong() and 0xFFFFFFFFL
+        DataTypes.kBool -> cursor.u8() != 0
+        DataTypes.kFloat16 -> Float.fromBits(cursor.u16() shl 16)
         else -> error("неизвестный базовый тип $t")
     }
 
