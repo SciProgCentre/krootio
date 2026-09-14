@@ -25,7 +25,7 @@ private object DataTypes {
     const val kTString = 65; const val kTObject = 66; const val kTNamed = 67; const val kAnyp = 68
     const val kAnyP = 69; const val kAnyPnoVT = 70; const val kSTLp = 71
 
-    // Standard с++ collection types and custom streamers (300-501)
+    // Standard C++ types and custom streamers (300-501)
     const val kSTL = 300; const val kSTLstring = 365; const val kStreamer = 500; const val kStreamerLoop = 501
 
     const val kOffsetL = 20 // Offset for fixed-size arrays (type + 20)
@@ -340,7 +340,7 @@ class ObjectStream(
 
     }
 
-    /** === С++ Standard Template Library Deserialization === */
+    /** === C++ Standard Template Library Deserialization === */
 
     /** Extracts element type from "std::vector<type>" */
     private fun stlElementType(typeName: String): String {
