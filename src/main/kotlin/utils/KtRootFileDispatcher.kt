@@ -19,6 +19,14 @@ class IdentityCache<K, V> {
 
 private val branchNameCache = IdentityCache<Meta, MutableMap<Boolean, Map<String, Meta>>>()
 
+/**
+ * Returns the direct (and, if [recursive], nested) branches of [tree] as a name -> Meta map.
+ * Computed once per tree and cached by instance identity, so repeated calls are free.
+ *
+ * @param tree a tree Meta node, as returned by [KRootFile.getTree]
+ * @param recursive if true (default), also descends into sub-branches of split branches
+ * @return map from branch name to that branch's Meta node
+ */
 fun branchesByName(tree: Meta, recursive: Boolean = true): Map<String, Meta> =
     branchNameCache.getOrPut(tree) { mutableMapOf() }
         .getOrPut(recursive) {
@@ -38,12 +46,17 @@ private fun collectBranches(node: Meta, result: MutableMap<String, Meta>, recurs
         }
 }
 
+/**
+ * Finds one branch of [tree] by name.
+ *
+ * @param tree a tree Meta node, as returned by [KRootFile.getTree]
+ * @param branchName exact branch name (e.g. "StsVector", or "StsVector.fMvdHits" for a sub-branch)
+ * @param recursive if true (default), also searches nested sub-branches of split branches
+ * @return the branch's Meta node, or null if no branch with that name exists
+ */
 fun getBranch(tree: Meta, branchName: String, recursive: Boolean = true): Meta? =
     branchesByName(tree, recursive)[branchName]
 
-// Каждому дереву, отданному через RootFile.getTree(), сопоставляется контекст
-// чтения (streamers + доступ к байтам файла) — по идентичности Meta-инстанса,
-// чтобы readBranchData могла найти его сама, не требуя этих параметров от вызывающего.
 data class TreeReadContext(
     val streamers: Map<String, TStreamerInfo>,
     val read: (Long, Int) -> ByteArray,
@@ -54,8 +67,6 @@ private val treeContexts = IdentityCache<Meta, TreeReadContext>()
 fun treeContext(tree: Meta): TreeReadContext =
     treeContexts.get(tree) ?: error("дерево получено не через RootFile.getTree()")
 
-// Единая точка входа: сам парсит файл, сам строит Meta, сам достаёт streamers,
-// сам открывает файл для чтения байт корзин — снаружи нужен только путь.
 class KRootFile private constructor(
     filePath: String,
     private val rootFileMeta: Meta,
@@ -67,7 +78,13 @@ class KRootFile private constructor(
     }
     private val treeByPath = HashMap<String, Meta>()
 
-    // path example: "bmndata;15"
+    /**
+     * Returns the tree stored at the given path, opening/reading it on first access
+     * and returning the same cached Meta instance on subsequent calls.
+     *
+     * @param path object path within the file, e.g. "bmndata;15"
+     * @return the tree's Meta node (pass it to [getBranch] / [branchesByName] / readBranchData)
+     */
     fun getTree(path: String): Meta =
         treeByPath.getOrPut(path) {
             val objectNode = rootFileMeta["DataRecords.Objects.$path"]
@@ -80,6 +97,14 @@ class KRootFile private constructor(
     override fun close() = handle.close()
 
     companion object {
+        /**
+         * Opens a ROOT file: parses it, builds its Meta representation, and keeps
+         * the file handle open for reading basket bytes on demand. Call [close]
+         * (or use [use]) when done with it.
+         *
+         * @param filePath path to the .root file on disk
+         * @return a ready-to-use handle; call [getTree] on it to get to a tree's Meta
+         */
         fun open(filePath: String): KRootFile {
             val ktRootFile = getKtRootFile(filePath)
             val meta = ktRootToMeta(ktRootFile)

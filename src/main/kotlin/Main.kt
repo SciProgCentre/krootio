@@ -3,6 +3,7 @@ package monkey1
 import monkey1.events.readBranchData
 import monkey1.utils.KRootFile
 import monkey1.utils.getBranch
+import java.io.File
 
 fun main() {
 
@@ -14,18 +15,9 @@ fun main() {
 
     val event = readBranchData(tree, branch, entry = 6)
 
-    println(event)
+    File("/Users/Adm123/Desktop/event-bmndata;15-StsVector-6.json")
+        .writeText(event.toString())
 
     kRootFile.close()
 
 }
-
-//    "PrimaryVertex",
-//    "BmnGlobalTrack",
-//    "StsVector",
-//    "StsHit",
-//    "BmnTof400Hit",
-//    "BmnTof700Hit",
-//    "BmnCSCHit",
-//    "BmnGemStripHit",
-//    "BmnSiliconHit"
