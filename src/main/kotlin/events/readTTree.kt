@@ -2,7 +2,9 @@ package monkey1.events
 
 import monkey1.models.TKey
 import monkey1.parsers.readTKey
+import monkey1.utils.putAny
 import monkey1.utils.unzipRoot
+import space.kscience.dataforge.meta.Meta
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Callable
@@ -35,7 +37,7 @@ private class BasketHeader(
 private fun readBasketHeader(record: ByteArray): BasketHeader {
     val buf = ByteBuffer.wrap(record).order(ByteOrder.BIG_ENDIAN)
     val key = readTKey(buf)
-    buf.short                     // версия TBasket
+    buf.short                     // TBasket version
     buf.int                       // fBufferSize
     val fNevBufSize = buf.int
     val fNevBuf = buf.int
@@ -72,9 +74,33 @@ fun readBasket(record: ByteArray): BasketData {
     return BasketData(h.fNevBuf, plain, h.dataBytes, offsets, keylen)
 }
 
+data class TLeaf(
+    val className: String,
+    val name: String,
+    val fType: Int?,
+    val fLen: Int,
+    val fLenType: Int,
+    val unsigned: Boolean,
+    val leafCountName: String?,
+)
+
+@Suppress("UNCHECKED_CAST")
+private fun leafFrom(node: Map<String, Any?>): TLeaf {
+    val leafCount = node["fLeafCount"] as? Map<String, Any?>
+    return TLeaf(
+        className = node["@class"] as? String ?: error("у листа нет @class: $node"),
+        name = node["fName"] as? String ?: "?",
+        fType = (node["fType"] as? Number)?.toInt(),
+        fLen = (node["fLen"] as? Number)?.toInt() ?: 1,
+        fLenType = (node["fLenType"] as? Number)?.toInt() ?: 0,
+        unsigned = node["fIsUnsigned"] == true,
+        leafCountName = leafCount?.get("fName") as? String,
+    )
+}
+
 class BranchView(val members: Map<String, Any?>) {
 
-    val name: String get() = members["fName"] as? String ?: ""
+    val name: String get() = members["fName"] as? String ?: "?"
 
     private fun longs(key: String): LongArray = when (val v = members[key]) {
         is List<*> -> LongArray(v.size) { (v[it] as Number).toLong() }
@@ -90,15 +116,34 @@ class BranchView(val members: Map<String, Any?>) {
     val numEntries: Long get() = (members["fEntries"] as? Number)?.toLong() ?: 0L
     val entryOffsetLen: Int get() = (members["fEntryOffsetLen"] as? Number)?.toInt() ?: 0
 
-    @Suppress("UNCHECKED_CAST")
-    val leaves: List<Map<String, Any?>>
-        get() = (members["fLeaves"] as? List<*>)?.filterIsInstance<Map<String, Any?>>() ?: emptyList()
+    val splitLevel: Int get() = (members["fSplitLevel"] as? Number)?.toInt() ?: 0
+
+    val branchFType: Int? get() = (members["fType"] as? Number)?.toInt()
+
+    val objectClassName: String? get() =
+        (members["fClassName"] as? String)?.takeIf { it.isNotEmpty() }
+            ?: (members["fClonesName"] as? String)?.takeIf { it.isNotEmpty() }
+
+    val clonesElementClassName: String? get() =
+        (members["fClonesName"] as? String)?.takeIf { it.isNotEmpty() }
+            ?: (members["fClassName"] as? String)?.takeIf { it.isNotEmpty() }
 
     @Suppress("UNCHECKED_CAST")
-    val subBranches: List<BranchView>
-        get() = (members["fBranches"] as? List<*>)
+    val leaves: List<TLeaf> by lazy {
+        (members["fLeaves"] as? List<*>)
             ?.filterIsInstance<Map<String, Any?>>()
+            ?.map { leafFrom(it) } ?: emptyList()
+    }
+
+    val leaf: TLeaf? get() = leaves.firstOrNull()
+
+    @Suppress("UNCHECKED_CAST")
+    val subBranches: List<BranchView> by lazy {
+        (members["fBranches"] as? List<*>)
+            ?.filterIsInstance<Map<String, Any?>>()
+            ?.filter { it.isNotEmpty() }
             ?.map { BranchView(it) } ?: emptyList()
+    }
 
     val interpretation: Interpretation by lazy {
         require(leaves.size == 1) {
@@ -146,7 +191,6 @@ fun readBranchColumn(
 
     val interp = branch.interpretation
 
-    // чтение с диска последовательное, распаковка — параллельная
     val records = range.mapNotNull { i ->
         val seek = branch.basketSeek.getOrNull(i) ?: return@mapNotNull null
         val nbytes = branch.basketBytes.getOrNull(i)?.toInt() ?: return@mapNotNull null
@@ -169,3 +213,8 @@ fun readBranchColumn(
     val to = from + (stop - start).toInt()
     return combined.slice(from.coerceIn(0, combined.size), to.coerceIn(0, combined.size))
 }
+
+fun BranchView.toMeta(): Meta = Meta {
+    members.forEach { (key, value) -> putAny(key, value) }
+}
+

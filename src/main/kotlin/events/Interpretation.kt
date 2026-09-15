@@ -87,21 +87,17 @@ class AsJagged(
     }
 }
 
-fun interpretationOf(leaf: Map<String, Any?>, entryOffsetLen: Int): Interpretation {
-    val leafClass = leaf["@class"] as? String ?: error("у листа нет класса")
-    val fLen = (leaf["fLen"] as? Number)?.toInt() ?: 1
-    val unsigned = leaf["fIsUnsigned"] == true
-
-    val dtype = when (leafClass) {
+fun interpretationOf(leaf: TLeaf, entryOffsetLen: Int): Interpretation {
+    val dtype = when (leaf.className) {
         "TLeafO" -> Dtype.BOOL
-        "TLeafB" -> if (unsigned) Dtype.UINT8 else Dtype.INT8
-        "TLeafS" -> if (unsigned) Dtype.UINT16 else Dtype.INT16
-        "TLeafI" -> if (unsigned) Dtype.UINT32 else Dtype.INT32
+        "TLeafB" -> if (leaf.unsigned) Dtype.UINT8 else Dtype.INT8
+        "TLeafS" -> if (leaf.unsigned) Dtype.UINT16 else Dtype.INT16
+        "TLeafI" -> if (leaf.unsigned) Dtype.UINT32 else Dtype.INT32
         "TLeafL" -> Dtype.INT64
         "TLeafF" -> Dtype.FLOAT32
         "TLeafD" -> Dtype.FLOAT64
-        else -> error("лист $leafClass не поддержан")
+        else -> error("лист ${leaf.className} не поддержан")
     }
 
-    return if (entryOffsetLen > 0) AsJagged(dtype) else AsDtype(dtype, fLen)
+    return if (entryOffsetLen > 0) AsJagged(dtype) else AsDtype(dtype, leaf.fLen)
 }

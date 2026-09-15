@@ -1,10 +1,10 @@
 package monkey1.utils
 
+import monkey1.events.BranchView
+import monkey1.models.KtRootFile
 import monkey1.models.TStreamerInfo
+import monkey1.models.collectObjectTree
 import monkey1.parsers.getKtRootFile
-import space.kscience.dataforge.meta.Meta
-import space.kscience.dataforge.meta.get
-import space.kscience.dataforge.meta.string
 import java.util.IdentityHashMap
 
 class IdentityCache<K, V> {
@@ -17,44 +17,32 @@ class IdentityCache<K, V> {
     fun put(key: K, value: V) { entries[key] = value }
 }
 
-private val branchNameCache = IdentityCache<Meta, MutableMap<Boolean, Map<String, Meta>>>()
+private val branchNameCache = IdentityCache<BranchView, MutableMap<Boolean, Map<String, BranchView>>>()
 
-/**
- * Returns the direct (and, if [recursive], nested) branches of [tree] as a name -> Meta map.
- * Computed once per tree and cached by instance identity, so repeated calls are free.
- *
- * @param tree a tree Meta node, as returned by [KRootFile.getTree]
- * @param recursive if true (default), also descends into sub-branches of split branches
- * @return map from branch name to that branch's Meta node
- */
-fun branchesByName(tree: Meta, recursive: Boolean = true): Map<String, Meta> =
+fun branchesByName(tree: BranchView, recursive: Boolean = true): Map<String, BranchView> =
     branchNameCache.getOrPut(tree) { mutableMapOf() }
         .getOrPut(recursive) {
-            val result = LinkedHashMap<String, Meta>()
+            val result = LinkedHashMap<String, BranchView>()
             collectBranches(tree, result, recursive)
             result
         }
 
-private fun collectBranches(node: Meta, result: MutableMap<String, Meta>, recursive: Boolean) {
-    val branchesNode = node["fBranches"] ?: return
-    branchesNode.items.entries
-        .filter { (itemKey, _) -> itemKey.toString().startsWith("item") }
-        .forEach { (_, branchMeta) ->
-            val branchName = branchMeta["fName"]?.string ?: ""
-            result[branchName] = branchMeta
-            if (recursive) collectBranches(branchMeta, result, recursive)
-        }
+private fun collectBranches(node: BranchView, result: MutableMap<String, BranchView>, recursive: Boolean) {
+    for (branch in node.subBranches) {
+        result[branch.name] = branch
+        if (recursive) collectBranches(branch, result, recursive)
+    }
 }
 
 /**
  * Finds one branch of [tree] by name.
  *
- * @param tree a tree Meta node, as returned by [KRootFile.getTree]
+ * @param tree a tree node, as returned by [KRootFile.getTree]
  * @param branchName exact branch name (e.g. "StsVector", or "StsVector.fMvdHits" for a sub-branch)
  * @param recursive if true (default), also searches nested sub-branches of split branches
- * @return the branch's Meta node, or null if no branch with that name exists
+ * @return the branch's BranchView, or null if no branch with that name exists
  */
-fun getBranch(tree: Meta, branchName: String, recursive: Boolean = true): Meta? =
+fun getBranch(tree: BranchView, branchName: String, recursive: Boolean = true): BranchView? =
     branchesByName(tree, recursive)[branchName]
 
 data class TreeReadContext(
@@ -62,54 +50,60 @@ data class TreeReadContext(
     val read: (Long, Int) -> ByteArray,
 )
 
-private val treeContexts = IdentityCache<Meta, TreeReadContext>()
+private val treeContexts = IdentityCache<BranchView, TreeReadContext>()
 
-fun treeContext(tree: Meta): TreeReadContext =
+fun treeContext(tree: BranchView): TreeReadContext =
     treeContexts.get(tree) ?: error("дерево получено не через RootFile.getTree()")
 
 class KRootFile private constructor(
     filePath: String,
-    private val rootFileMeta: Meta,
+    private val ktRootFile: KtRootFile,
     private val streamers: Map<String, TStreamerInfo>,
 ) : AutoCloseable {
     private val handle = java.io.RandomAccessFile(filePath, "r")
     private val read: (Long, Int) -> ByteArray = { offset, length ->
         ByteArray(length).also { handle.seek(offset); handle.readFully(it) }
     }
-    private val treeByPath = HashMap<String, Meta>()
+
+    @Suppress("UNCHECKED_CAST")
+    private val objectsByKey: Map<String, Any?> by lazy {
+        collectObjectTree(ktRootFile.dataRecords.objectsList.list, includeDirectoryNodes = false)
+            .associate { it.metaKey to it.value }
+    }
+
+    private val treeByPath = HashMap<String, BranchView>()
 
     /**
-     * Returns the tree stored at the given path, opening/reading it on first access
-     * and returning the same cached Meta instance on subsequent calls.
+     * Returns the tree at the given path as a typed [BranchView], resolving it on first
+     * access and returning the same cached instance on subsequent calls.
      *
      * @param path object path within the file, e.g. "bmndata;15"
-     * @return the tree's Meta node (pass it to [getBranch] / [branchesByName] / readBranchData)
+     * @return the tree's BranchView (pass it to [getBranch] / [branchesByName] / readBranchData)
      */
-    fun getTree(path: String): Meta =
+    @Suppress("UNCHECKED_CAST")
+    fun getTree(path: String): BranchView =
         treeByPath.getOrPut(path) {
-            val objectNode = rootFileMeta["DataRecords.Objects.$path"]
-                ?: Meta { "error" put "object at path was not found: $path" }
-            val tree = objectNode["value"] ?: Meta { "error" put "object at path was not found: $path" }
-            treeContexts.put(tree, TreeReadContext(streamers, read))
-            tree
+            val raw = objectsByKey[path] as? Map<String, Any?>
+                ?: error("объект по пути не найден или это не дерево: $path")
+            val view = BranchView(raw)
+            treeContexts.put(view, TreeReadContext(streamers, read))
+            view
         }
 
     override fun close() = handle.close()
 
     companion object {
         /**
-         * Opens a ROOT file: parses it, builds its Meta representation, and keeps
-         * the file handle open for reading basket bytes on demand. Call [close]
-         * (or use [use]) when done with it.
+         * Opens a ROOT file: parses it and keeps the file handle open for reading basket
+         * bytes on demand. Call [close] (or use [use]) when done with it.
          *
          * @param filePath path to the .root file on disk
-         * @return a ready-to-use handle; call [getTree] on it to get to a tree's Meta
+         * @return a ready-to-use handle; call [getTree] on it to get to a tree's BranchView
          */
         fun open(filePath: String): KRootFile {
             val ktRootFile = getKtRootFile(filePath)
-            val meta = ktRootToMeta(ktRootFile)
             val streamers = ktRootFile.streamerInfo.tList.objects.associateBy { it.fName }
-            return KRootFile(filePath, meta, streamers)
+            return KRootFile(filePath, ktRootFile, streamers)
         }
     }
 }
