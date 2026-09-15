@@ -1,4 +1,4 @@
-package monkey1.events
+package monkey1.event
 
 import monkey1.models.TKey
 import monkey1.parsers.readTKey
@@ -49,11 +49,6 @@ private fun readBasketHeader(record: ByteArray): BasketHeader {
 fun readBasket(record: ByteArray): BasketData {
     val h = readBasketHeader(record)
     val keylen = h.keylen
-
-    check(h.headerEnd == keylen) {
-        "поля корзины закончились на ${h.headerEnd}, а fKeylen = $keylen — " +
-                "раскладка TBasket отличается от ожидаемой"
-    }
 
     val payload = record.copyOfRange(keylen, record.size)
     val plain = if (payload.size == h.key.objlen) payload else unzipRoot(payload, h.key.objlen)

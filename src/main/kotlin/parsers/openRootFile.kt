@@ -1,15 +1,101 @@
 package monkey1.parsers
 
 import monkey1.models.DataSegment
+import monkey1.models.FileHeader
 import monkey1.models.KtRootFile
 import monkey1.models.ObjectsList
+import monkey1.models.TDirectory
 import monkey1.models.TKey
 import monkey1.models.TStreamerInfo
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-fun parseFileSegments(
+
+private fun readHeader(mappedHeader: ByteBuffer): FileHeader {
+
+    if(mappedHeader.int != 0x726F6F74) {
+        throw Exception("Not a ROOT file")
+    }
+
+    with(mappedHeader) {
+        val version = int
+        val large = version >= 1_000_000
+        val begin = int
+        val end = when { large -> long else -> int.toLong()}
+        val seekfree = when { large -> long else -> int.toLong()}
+        val NBytesfree = int
+        val nfree = int
+        val NBytesName = int
+        val Units = get()
+        val Compress = int
+        val SeekInfo = when { large -> long else -> int.toLong()}
+        val NBytesInfo = int
+        val UUID_vers = short
+        val UUID = ByteArray(16)
+        get(UUID)
+        return FileHeader(
+            version,
+            begin,
+            end,
+            seekfree,
+            NBytesfree,
+            nfree,
+            NBytesName,
+            Units,
+            Compress,
+            SeekInfo,
+            NBytesInfo,
+            UUID_vers,
+            UUID
+        )
+    }
+
+}
+
+private fun readTDirectory(mappedTDirectory: ByteBuffer): TDirectory {
+    with(mappedTDirectory) {
+        val version = short
+        val large = version >= 1_000
+        val fDatimeC = int
+        val DatimeM = int
+        val NbytesKeys = int
+        val NbytesName = int
+        val seekDir = when { large -> long else -> int.toLong()}
+        val seekParent = when { large -> long else -> int.toLong()}
+        val seekKeys = when { large -> long else -> int.toLong()}
+        val UUID_vers = short
+        val UUID = ByteArray(16)
+        get(UUID)
+
+        return TDirectory(
+            version,
+            fDatimeC,
+            DatimeM,
+            NbytesKeys,
+            NbytesName,
+            seekDir,
+            seekParent,
+            seekKeys,
+            UUID_vers,
+            UUID
+        )
+    }
+}
+
+private fun readKeysList(mappedKeysRecord: ByteBuffer): List<TKey> {
+    return try {
+        with(mappedKeysRecord) {
+            readTKey(this)
+            val nkeys = int
+            List(nkeys) { readTKey(this) }
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
+private fun parseFileSegments(
     read: (Long, Int) -> ByteBuffer
 ): KtRootFile {
 

@@ -1,4 +1,4 @@
-package monkey1.events
+package monkey1.event
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -17,7 +17,7 @@ sealed interface Interpretation {
     fun basketArray(basket: BasketData): Column
 }
 
-class AsDtype(
+private class AsDtype(
     val dtype: Dtype,
     val itemsPerEntry: Int = 1,
 ) : Interpretation {
@@ -47,7 +47,7 @@ class AsDtype(
     }
 }
 
-class AsJagged(
+private class AsJagged(
     val content: Dtype,
     val headerBytes: Int = 0,
 ) : Interpretation {

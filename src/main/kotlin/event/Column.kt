@@ -1,4 +1,4 @@
-package monkey1.events
+package monkey1.event
 
 sealed class Column {
     abstract val size: Int

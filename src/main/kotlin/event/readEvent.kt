@@ -1,4 +1,4 @@
-package monkey1.events
+package monkey1.event
 
 import monkey1.models.TStreamerElement
 import monkey1.models.TStreamerInfo
@@ -86,7 +86,7 @@ private fun decodeFlatByElement(data: ByteArray, el: FieldType): List<Any> {
     val isFixedArray = el.fType in 20..39
     val fType = if (isFixedArray) el.fType - 20 else el.fType
     val scalarSize = baseScalarSize(fType)
-    require(scalarSize > 0) { "неподдержанный fType=${el.fType}" }
+    require(scalarSize > 0) { "unresolved fType=${el.fType}" }
     val unsigned = fType in setOf(11, 12, 13, 14, 17)
     val b = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
     val count = data.size / scalarSize
@@ -101,7 +101,7 @@ private fun decodeFlatByElement(data: ByteArray, el: FieldType): List<Any> {
             5 -> b.float
             9 -> b.float.toDouble()
             8 -> b.double
-            else -> error("недостижимо: fType=$fType")
+            else -> error("unreachable: fType=$fType")
         }
     }
 }
@@ -129,14 +129,14 @@ private fun decodeFlat(data: ByteArray, leaf: TLeaf): List<Any> {
     val cls = leaf.className
     val unsigned = leaf.unsigned
     val size = leafElementSize(leaf)
-    require(size > 0) { "не удалось определить размер элемента листа: $leaf" }
+    require(size > 0) { "couldn't define the leaf size: $leaf" }
 
     if (cls == "TLeafElement") {
-        val fTypeRaw = leaf.fType ?: error("у TLeafElement нет fType: $leaf")
+        val fTypeRaw = leaf.fType ?: error(" TLeafElement doesn't have fType: $leaf")
         val isFixedArray = fTypeRaw in 20..39
         val fType = if (isFixedArray) fTypeRaw - 20 else fTypeRaw
         val scalarSize = baseScalarSize(fType)
-        if (scalarSize == 0) error("неподдержанный fType=$fTypeRaw для ${leaf.name}")
+        if (scalarSize == 0) error("unresolved fType=$fTypeRaw for ${leaf.name}")
         val b = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
         val count = data.size / scalarSize
         return List(count) {
@@ -150,7 +150,7 @@ private fun decodeFlat(data: ByteArray, leaf: TLeaf): List<Any> {
                 5 -> b.float
                 9 -> b.float.toDouble()
                 8 -> b.double
-                else -> error("недостижимо: fType=$fType")
+                else -> error("unreachable: fType=$fType")
             }
         }
     }
@@ -166,7 +166,7 @@ private fun decodeFlat(data: ByteArray, leaf: TLeaf): List<Any> {
             "TLeafL" -> b.long
             "TLeafF" -> b.float
             "TLeafD" -> b.double
-            else -> error("неизвестный тип листа $cls")
+            else -> error("unresolved leaf type $cls")
         }
     }
 }
@@ -230,9 +230,9 @@ private fun readCountedValues(
     read: (Long, Int) -> ByteArray,
 ): List<Any> {
     val basketIndex = basketIndexFor(dataBranch, entry)
-    if (basketIndex < 0) error("нет корзины для записи $entry")
-    val seek = dataBranch.basketSeek.getOrNull(basketIndex) ?: error("нет fBasketSeek[$basketIndex]")
-    val nbytes = dataBranch.basketBytes.getOrNull(basketIndex)?.toInt() ?: error("нет fBasketBytes[$basketIndex]")
+    if (basketIndex < 0) error("there are no basket for $entry")
+    val seek = dataBranch.basketSeek.getOrNull(basketIndex) ?: error("there are no fBasketSeek[$basketIndex]")
+    val nbytes = dataBranch.basketBytes.getOrNull(basketIndex)?.toInt() ?: error("there are no fBasketBytes[$basketIndex]")
     val basket = readBasket(read(seek, nbytes))
     val local = (entry - dataBranch.basketEntryStart(basketIndex)).toInt()
     if (local < 0) error("local=$local < 0")
@@ -241,20 +241,20 @@ private fun readCountedValues(
     val toByte: Int
     val offsets = basket.entryOffsets
     if (offsets != null) {
-        if (local + 1 >= offsets.size) error("offsets короче, чем нужно")
+        if (local + 1 >= offsets.size) error("offsets array is shorter than needed")
         fromByte = offsets[local]
         toByte = offsets[local + 1]
     } else {
-        val cb = countBranch ?: error("у корзины нет entryOffset и нет ветки-счётчика — не определить границы")
+        val cb = countBranch ?: error("basket has no entryOffset and no counter branch to determine bounds")
         val countBasketIndex = basketIndexFor(cb, entry)
-        if (countBasketIndex < 0) error("нет корзины ветки-счётчика для записи $entry")
+        if (countBasketIndex < 0) error("no counter branch basket for entry $entry")
         check(cb.basketEntryStart(countBasketIndex) == dataBranch.basketEntryStart(basketIndex)) {
-            "ветка-счётчик и ветка данных по-разному разбиты на корзины"
+            "counter branch and data branch are split into baskets differently"
         }
-        val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("нет fBasketSeek у счётчика")
-        val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("нет fBasketBytes у счётчика")
+        val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("counter branch has no fBasketSeek")
+        val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("counter branch has no fBasketBytes")
         val countBasket = readBasket(read(countSeek, countNbytes))
-        val countLeaf = cb.leaf ?: error("у счётчика нет листьев")
+        val countLeaf = cb.leaf ?: error("counter branch has no leaf")
 
         val prefix = countPrefixSums(cb, countBasketIndex, countBasket, countLeaf)
         if (local >= prefix.size - 1) error("local=$local >= counts.size=${prefix.size - 1}")
@@ -267,7 +267,7 @@ private fun readCountedValues(
     }
 
     if (toByte <= fromByte) return emptyList()
-    if (toByte > basket.data.size) error("toByte=$toByte выходит за пределы корзины")
+    if (toByte > basket.data.size) error("toByte=$toByte overhead basket border")
     return decodeFlatByElement(basket.data.copyOfRange(fromByte, toByte), element)
 }
 
@@ -299,36 +299,36 @@ private fun readCountedContainerValues(
     read: (Long, Int) -> ByteArray,
 ): List<Any?> {
     val basketIndex = basketIndexFor(dataBranch, entry)
-    if (basketIndex < 0) error("нет корзины для записи $entry")
-    val seek = dataBranch.basketSeek.getOrNull(basketIndex) ?: error("нет fBasketSeek[$basketIndex]")
-    val nbytes = dataBranch.basketBytes.getOrNull(basketIndex)?.toInt() ?: error("нет fBasketBytes[$basketIndex]")
+    if (basketIndex < 0) error("there are no basket for $entry")
+    val seek = dataBranch.basketSeek.getOrNull(basketIndex) ?: error("there are no fBasketSeek[$basketIndex]")
+    val nbytes = dataBranch.basketBytes.getOrNull(basketIndex)?.toInt() ?: error("there are no fBasketBytes[$basketIndex]")
     val basket = readBasket(read(seek, nbytes))
     val local = (entry - dataBranch.basketEntryStart(basketIndex)).toInt()
     if (local < 0) error("local=$local < 0")
 
     val offsets = basket.entryOffsets
     if (offsets != null) {
-        if (local + 1 >= offsets.size) error("offsets короче, чем нужно")
+        if (local + 1 >= offsets.size) error("offsets array is shorter than needed")
         val cursor = Cursor(basket.data)
         val tagOffset = basket.keylen
         cursor.pointer = offsets[local]
         val toByte = offsets[local + 1]
         val results = ArrayList<Any?>()
         while (cursor.pointer < toByte) results.add(decodeContainerField(cursor, fTypeName, streamers, tagOffset))
-        check(cursor.pointer == toByte) { "курсор на ${cursor.pointer}, а конец записи $toByte" }
+        check(cursor.pointer == toByte) { "cursor at ${cursor.pointer}, but the entry ends at $toByte" }
         return results
     }
 
-    val cb = countBranch ?: error("у корзины нет entryOffset и нет ветки-счётчика — не определить границы")
+    val cb = countBranch ?: error("basket has no entryOffset and no counter branch to determine bounds")
     val countBasketIndex = basketIndexFor(cb, entry)
-    if (countBasketIndex < 0) error("нет корзины ветки-счётчика для записи $entry")
+    if (countBasketIndex < 0) error("no counter branch basket for entry $entry")
     check(cb.basketEntryStart(countBasketIndex) == dataBranch.basketEntryStart(basketIndex)) {
-        "ветка-счётчик и ветка данных по-разному разбиты на корзины"
+        "counter branch and data branch are split into baskets differently"
     }
-    val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("нет fBasketSeek у счётчика")
-    val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("нет fBasketBytes у счётчика")
+    val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("counter branch has no fBasketSeek")
+    val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("counter branch has no fBasketBytes")
     val countBasket = readBasket(read(countSeek, countNbytes))
-    val countLeaf = cb.leaf ?: error("у счётчика нет листьев")
+    val countLeaf = cb.leaf ?: error("counter branch has no leaf")
     val counts = decodeFlat(countBasket.data.copyOfRange(0, countBasket.dataLength), countLeaf)
     if (local >= counts.size) error("local=$local >= counts.size=${counts.size}")
 
@@ -397,15 +397,15 @@ private fun assembleSplitCollection(
         if (path.isEmpty()) continue
         try {
             if (sub.subBranches.isNotEmpty()) {
-                problems += "${sub.name}: вложенный сплит внутри split-коллекции не поддержан"
+                problems += "${sub.name}: nested split inside a split collection is not supported"
                 continue
             }
             val countView = countBranchFor(tree, sub)
 
             val ownerClass = branch.clonesElementClassName
-                ?: error("нет objectClass у ${branch.name}")
+                ?: error("no objectClass for ${branch.name}")
             val element = resolveFieldTypeCached(streamers, ownerClass, path)
-                ?: error("нет поля ${path.joinToString(".")} в $ownerClass (по цепочке вложенных классов)")
+                ?: error("no field ${path.joinToString(".")} in $ownerClass (following the chain of nested classes)")
 
             val baseType = if (element.fType in 20..39) element.fType - 20 else element.fType
             val isContainer = baseScalarSize(baseType) == 0
@@ -461,7 +461,7 @@ private fun readEntry(
         return if (column.size == 0) null else if (column.size == 1) column[0] else (0 until column.size).map { column[it] }
     }
 
-    problems += "${branch.name}: неподдержанная структура ветки"
+    problems += "${branch.name}: unsupported branch structure"
     return null
 }
 
@@ -471,7 +471,15 @@ private fun BranchView.isSimpleLeafBranch(): Boolean =
             leaf != null
 
 /**
- * @param entry null -> все события ветки, иначе одно конкретное
+ * Reads a ROOT [branch]'s data and returns it as a [Meta] tree.
+ *
+ * @param tree the tree [branch] belongs to (see `KRootFile.getTree`)
+ * @param branch the branch to read (see `getBranch`/`branchesByName`)
+ * @param entry index of the entry to read, or `null` (default) to read every entry
+ * @return a [Meta] node with `"branch"` (its name), `"entry"` (if [entry] was given),
+ *   `"value"` (the decoded data — a single entry, or a list of all entries), and
+ *   `"problems"` (decode errors)
+ * @throws IllegalArgumentException if [entry] is out of range
  */
 fun readBranchData(
     tree: BranchView,
@@ -487,7 +495,7 @@ fun readBranchData(
 
     val value: Any? = when {
         entry != null -> {
-            require(entry in 0 until totalEntries) { "запись $entry вне диапазона 0..${totalEntries - 1}" }
+            require(entry in 0 until totalEntries) { "entry $entry is out of range 0..${totalEntries - 1}" }
             try {
                 readEntry(tree, branch, entry, streamers, read, problems)
             } catch (e: Exception) {

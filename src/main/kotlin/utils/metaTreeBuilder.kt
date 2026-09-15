@@ -15,14 +15,14 @@ data class ObjectEntry(
 }
 
 // Keeps only the latest cycle (version) for each key name.
-fun latestCycles(items: Map<TKey, Any?>): List<Pair<TKey, Any?>> =
+private fun latestCycles(items: Map<TKey, Any?>): List<Pair<TKey, Any?>> =
     items.entries
         .groupBy { it.key.name }
         .map { (_, group) -> group.maxByOrNull { it.key.cycle }!! }
         .map { it.key to it.value }
 
 // Builds a list of "path;cycle" entries for a directory and all its nested subdirectories.
-fun flattenDirectoryKeys(items: Map<*, Any?>, prefix: String = "", depth: Int = 0): List<String> {
+private fun flattenDirectoryKeys(items: Map<*, Any?>, prefix: String = "", depth: Int = 0): List<String> {
     if (depth > 8) return emptyList()
     val out = ArrayList<String>()
     for ((k, v) in items) {

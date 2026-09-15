@@ -5,6 +5,7 @@ import monkey1.models.KtRootFile
 import monkey1.models.TStreamerInfo
 import monkey1.models.collectObjectTree
 import monkey1.parsers.getKtRootFile
+import space.kscience.dataforge.meta.Meta
 import java.util.IdentityHashMap
 
 class IdentityCache<K, V> {
@@ -74,10 +75,10 @@ class KRootFile private constructor(
     private val treeByPath = HashMap<String, BranchView>()
 
     /**
-     * Returns the tree at the given path as a typed [BranchView], resolving it on first
+     * Returns the tree at the given path, resolving it on first
      * access and returning the same cached instance on subsequent calls.
      *
-     * @param path object path within the file, e.g. "bmndata;15"
+     * @param path object path within the file
      * @return the tree's BranchView (pass it to [getBranch] / [branchesByName] / readBranchData)
      */
     @Suppress("UNCHECKED_CAST")
@@ -89,6 +90,8 @@ class KRootFile private constructor(
             treeContexts.put(view, TreeReadContext(streamers, read))
             view
         }
+
+    fun toMeta(): Meta = ktRootToMeta(ktRootFile)
 
     override fun close() = handle.close()
 

@@ -1,4 +1,4 @@
-package monkey1.events
+package monkey1.event
 
 import monkey1.models.TStreamerInfo
 import monkey1.parsers.ObjectStream
