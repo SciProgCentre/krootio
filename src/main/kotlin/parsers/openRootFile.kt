@@ -1,18 +1,17 @@
 package monkey1.parsers
 
 import monkey1.models.DataSegment
-import monkey1.models.RootFileKt
+import monkey1.models.KtRootFile
 import monkey1.models.ObjectsList
 import monkey1.models.TKey
 import monkey1.models.TStreamerInfo
-import space.kscience.dataforge.meta.Meta
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 fun parseFileSegments(
     read: (Long, Int) -> ByteBuffer
-): RootFileKt {
+): KtRootFile {
 
     val header = readHeader(read(0, 100))
 
@@ -54,7 +53,7 @@ fun parseFileSegments(
 
     val tDirectoryObjects = ObjectsList(parseTDirectoryContent(keysList))
 
-    return RootFileKt(
+    return KtRootFile(
         header,
         DataSegment(tDirectory, tDirectoryObjects, keysList),
         streamerInfo
@@ -66,7 +65,7 @@ fun parseFileSegments(
  * The function reads the ROOT file metadata and collect it in RootFileMetadata class.
  * The most important segments for data reading is StreamerInfo and TDirectory.
  * */
-fun openRootFile(filepath: String): Meta {
+fun getKtRootFile(filepath: String): KtRootFile {
     RandomAccessFile(filepath, "r").use { file ->
         val reader: (Long, Int) -> ByteBuffer = { offset, length ->
             val b = ByteArray(length)
@@ -74,6 +73,6 @@ fun openRootFile(filepath: String): Meta {
             file.readFully(b)
             ByteBuffer.wrap(b).order(ByteOrder.BIG_ENDIAN)
         }
-        return rootKtToMeta(parseFileSegments(reader))
+        return parseFileSegments(reader)
     }
 }

@@ -45,15 +45,20 @@ object RootCompression {
             }
 
             when(tag) {
-                "ZL" -> inflate(src, dataStart, compressedSize, out, outputPointer, uncompressedSize, raw = false)
-                "CS" -> inflate(src, dataStart, compressedSize, out, outputPointer, uncompressedSize, raw = true)
-                "L4" -> lz4(src, dataStart, compressedSize, out, outputPointer, uncompressedSize)
-                "XZ" -> xz(src, dataStart, compressedSize, out, outputPointer, uncompressedSize)
-                "ZS" -> zstd(src, dataStart, compressedSize, out, outputPointer, uncompressedSize)
+                "ZL" -> inflate(src, dataStart, compressedSize, out,
+                    outputPointer, uncompressedSize, rawDeflateFlag = false)
+                "CS" -> inflate(src, dataStart, compressedSize, out,
+                    outputPointer, uncompressedSize, rawDeflateFlag = true)
+                "L4" -> lz4(src, dataStart, compressedSize, out,
+                    outputPointer, uncompressedSize)
+                "XZ" -> xz(src, dataStart, compressedSize, out,
+                    outputPointer, uncompressedSize)
+                "ZS" -> zstd(src, dataStart, compressedSize, out,
+                    outputPointer, uncompressedSize)
                 else -> error("unresolved compression algorithm: $tag")
             }
 
-            sourcePointer += dataStart + compressedSize
+            sourcePointer += HEADER + compressedSize
             outputPointer += uncompressedSize
 
         }

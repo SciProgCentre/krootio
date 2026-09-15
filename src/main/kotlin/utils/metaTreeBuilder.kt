@@ -1,25 +1,28 @@
-package monkey1.utils
+package monkey1.models
 
-import monkey1.models.TKey
+// Flattens the nested directory/object structure of a ROOT file into a flat list,
+// so it can be correctly written into Meta.
 
-// Flattens a nested directory/object structure of a ROOT file into a flat list,
-// so that it can be correctly written to Meta
 data class ObjectEntry(
     val path: String,
+    val cycle: Short,
     val key: TKey?,
     val value: Any?,
     val isDirectory: Boolean = false,
-)
+) {
+    // Meta node key in "path;cycle" form, like uproot — enables O(1) lookup without tree traversal.
+    val metaKey: String get() = "$path;$cycle"
+}
 
-// Leaves only the most recent version (cycle) out of several versions of the same key.
-private fun latestCycles(items: Map<TKey, Any?>): List<Pair<TKey, Any?>> =
+// Keeps only the latest cycle (version) for each key name.
+fun latestCycles(items: Map<TKey, Any?>): List<Pair<TKey, Any?>> =
     items.entries
         .groupBy { it.key.name }
         .map { (_, group) -> group.maxByOrNull { it.key.cycle }!! }
         .map { it.key to it.value }
 
-// Builds a "path;cycle" list for a directory and all its nested subdirectories.
-private fun flattenDirectoryKeys(items: Map<*, Any?>, prefix: String = "", depth: Int = 0): List<String> {
+// Builds a list of "path;cycle" entries for a directory and all its nested subdirectories.
+fun flattenDirectoryKeys(items: Map<*, Any?>, prefix: String = "", depth: Int = 0): List<String> {
     if (depth > 8) return emptyList()
     val out = ArrayList<String>()
     for ((k, v) in items) {
@@ -35,9 +38,7 @@ private fun flattenDirectoryKeys(items: Map<*, Any?>, prefix: String = "", depth
     return out
 }
 
-/** Recursively traverses directories and collects all objects
- * (and optionally the directory nodes themselves) into a flat list with paths.
- * */
+// Recursively walks directories and collects all objects (and optionally directory nodes) into a flat list with paths.
 fun collectObjectTree(
     items: Map<TKey, Any?>,
     includeDirectoryNodes: Boolean = true,
@@ -47,7 +48,7 @@ fun collectObjectTree(
     fun directory(nested: Map<*, Any?>, path: String, depth: Int) {
         if (depth > 10) return
         if (includeDirectoryNodes) {
-            out += ObjectEntry(path, null, flattenDirectoryKeys(nested), isDirectory = true)
+            out += ObjectEntry(path, 1, null, flattenDirectoryKeys(nested), isDirectory = true)
         }
         for ((name, obj) in nested) {
             val childPath = "$path/$name"
@@ -56,7 +57,7 @@ fun collectObjectTree(
                 val inner = map["items"] as? Map<*, Any?> ?: continue
                 directory(inner, childPath, depth + 1)
             } else {
-                out += ObjectEntry(childPath, null, obj)
+                out += ObjectEntry(childPath, 1, null, obj)
             }
         }
     }
@@ -67,7 +68,7 @@ fun collectObjectTree(
             val nested = map["items"] as? Map<*, Any?> ?: continue
             directory(nested, key.name, 0)
         } else {
-            out += ObjectEntry(key.name, key, obj)
+            out += ObjectEntry(key.name, key.cycle, key, obj)
         }
     }
     return out

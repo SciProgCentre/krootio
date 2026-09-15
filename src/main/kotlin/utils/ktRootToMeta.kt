@@ -1,14 +1,12 @@
-package monkey1.parsers
+package monkey1.utils
 
-import monkey1.models.RootFileKt
-import monkey1.utils.NameAllocator
-import monkey1.utils.collectObjectTree
-import monkey1.utils.putAny
+import monkey1.models.KtRootFile
+import monkey1.models.collectObjectTree
 import space.kscience.dataforge.meta.Meta
 
-fun rootKtToMeta(rootFileKt: RootFileKt): Meta {
+fun ktRootToMeta(ktRootFile: KtRootFile): Meta {
     return Meta {
-        with(rootFileKt) {
+        with(ktRootFile) {
             "FileHeader" put fileHeader.toMeta()
             "DataRecords" put {
                 "TDirectory" put dataRecords.tdirectory.toMeta()
@@ -20,15 +18,13 @@ fun rootKtToMeta(rootFileKt: RootFileKt): Meta {
                 }
 
                 "Objects" put Meta {
-                    val alloc = NameAllocator()
                     for (entry in collectObjectTree(
                         dataRecords.objectsList.list,
                         includeDirectoryNodes = false,
                     )) {
-                        alloc.allocate(entry.path) put Meta {
-                            entry.key?.let { "TKey" put it.toMeta() }
-                            "path" put entry.path
-                            putAny("TObject", entry.value)
+                        entry.metaKey put Meta {
+                            entry.key?.let { "_cycle" put it.cycle }
+                            putAny("value", entry.value)
                         }
                     }
                 }
