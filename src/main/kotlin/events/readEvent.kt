@@ -4,6 +4,7 @@ import monkey1.models.TStreamerElement
 import monkey1.models.TStreamerInfo
 import monkey1.parsers.ObjectStream
 import monkey1.utils.Cursor
+import monkey1.utils.IdentityCache
 import monkey1.utils.putAny
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.Value
@@ -15,6 +16,7 @@ import space.kscience.dataforge.meta.int
 import space.kscience.dataforge.meta.string
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.IdentityHashMap
 
 private fun valueToAny(v: Value): Any? = when (v.type) {
     ValueType.NULL -> null
@@ -35,30 +37,53 @@ fun metaToAny(m: Meta): Any? {
     return children.mapValues { (_, v) -> metaToAny(v) }
 }
 
+private val branchViewCache = IdentityCache<Meta, BranchView>()
+
 @Suppress("UNCHECKED_CAST")
-private fun Meta.toBranchView(): BranchView = BranchView(metaToAny(this) as Map<String, Any?>)
+private fun Meta.toBranchView(): BranchView =
+    branchViewCache.getOrPut(this) { BranchView(metaToAny(this) as Map<String, Any?>) }
+
+private val subBranchCache = IdentityCache<Meta, List<Meta>>()
 
 private fun Meta.subBranchMetas(): List<Meta> =
-    this["fBranches"]?.items?.entries
-        ?.filter { it.key.toString().startsWith("item") }
-        ?.map { it.value }
-        ?.filter { it.items.isNotEmpty() } ?: emptyList()
+    subBranchCache.getOrPut(this) {
+        this["fBranches"]?.items?.entries
+            ?.filter { it.key.toString().startsWith("item") }
+            ?.map { it.value }
+            ?.filter { it.items.isNotEmpty() } ?: emptyList()
+    }
+
+private data class BranchStatic(
+    val objectClassName: String?,
+    val clonesElementClassName: String?,
+    val splitLevel: Int,
+    val fType: Int?,
+    val name: String,
+    val leafMap: Map<String, Any?>?,
+)
+
+private val branchStaticCache = IdentityCache<Meta, BranchStatic>()
 
 @Suppress("UNCHECKED_CAST")
-private fun Meta.leafMap(): Map<String, Any?>? =
-    this["fLeaves"]["item0"]?.let { metaToAny(it) as? Map<String, Any?> }
+private fun Meta.static(): BranchStatic = branchStaticCache.getOrPut(this) {
+    BranchStatic(
+        objectClassName = this["fClassName"]?.string?.takeIf { it.isNotEmpty() }
+            ?: this["fClonesName"]?.string?.takeIf { it.isNotEmpty() },
+        clonesElementClassName = this["fClonesName"]?.string?.takeIf { it.isNotEmpty() }
+            ?: this["fClassName"]?.string?.takeIf { it.isNotEmpty() },
+        splitLevel = this["fSplitLevel"]?.int ?: 0,
+        fType = this["fType"]?.int,
+        name = this["fName"]?.string ?: "?",
+        leafMap = this["fLeaves"]["item0"]?.let { metaToAny(it) as? Map<String, Any?> },
+    )
+}
 
-private fun Meta.objectClassName(): String? =
-    this["fClassName"]?.string?.takeIf { it.isNotEmpty() }
-        ?: this["fClonesName"]?.string?.takeIf { it.isNotEmpty() }
-
-private fun Meta.clonesElementClassName(): String? =
-    this["fClonesName"]?.string?.takeIf { it.isNotEmpty() }
-        ?: this["fClassName"]?.string?.takeIf { it.isNotEmpty() }
-
-private fun Meta.splitLevelInt(): Int = this["fSplitLevel"]?.int ?: 0
-private fun Meta.branchFType(): Int? = this["fType"]?.int
-private fun Meta.nameOrUnknown(): String = this["fName"]?.string ?: "?"
+private fun Meta.objectClassName(): String? = static().objectClassName
+private fun Meta.clonesElementClassName(): String? = static().clonesElementClassName
+private fun Meta.splitLevelInt(): Int = static().splitLevel
+private fun Meta.branchFType(): Int? = static().fType
+private fun Meta.nameOrUnknown(): String = static().name
+private fun Meta.leafMap(): Map<String, Any?>? = static().leafMap
 
 private fun countBranchMetaFor(tree: Meta, subBranch: Meta): Meta? {
     val refPath = subBranch["fLeaves"]["item0"]["fLeafCount"]["_ref"]?.let { it.string } ?: return null
@@ -67,6 +92,17 @@ private fun countBranchMetaFor(tree: Meta, subBranch: Meta): Meta? {
     var node = tree
     for (seg in ownerSegments) node = node[seg] ?: return null
     return node
+}
+
+private val countBranchCache = IdentityCache<Meta, IdentityHashMap<Meta, Meta?>>()
+
+/** То же самое, что [countBranchMetaFor], но результат разрешается один раз на пару (дерево, ветка). */
+private fun countBranchMetaForCached(tree: Meta, subBranch: Meta): Meta? {
+    val perTree = countBranchCache.getOrPut(tree) { IdentityHashMap() }
+    if (perTree.containsKey(subBranch)) return perTree[subBranch]
+    val result = countBranchMetaFor(tree, subBranch)
+    perTree[subBranch] = result
+    return result
 }
 
 private fun basketIndexFor(branch: BranchView, entry: Long): Int {
@@ -110,6 +146,21 @@ private fun resolveFieldType(
         currentClass = element.fTypeName.trimEnd('*').trim()
     }
     return null
+}
+
+private val resolvedFieldTypeCache = IdentityCache<Map<String, TStreamerInfo>, MutableMap<String, FieldType?>>()
+
+private fun resolveFieldTypeCached(
+    streamers: Map<String, TStreamerInfo>,
+    ownerClass: String,
+    segments: List<String>,
+): FieldType? {
+    val key = "$ownerClass#${segments.joinToString(".")}"
+    val perTree = resolvedFieldTypeCache.getOrPut(streamers) { mutableMapOf() }
+    if (perTree.containsKey(key)) return perTree[key]
+    val resolved = resolveFieldType(streamers, ownerClass, segments)
+    perTree[key] = resolved
+    return resolved
 }
 
 private fun elementScalarSize(el: FieldType): Int {
@@ -248,6 +299,21 @@ private fun readObjectEntry(
     return ObjectStream(bytes, from + basket.keylen, streamers).readClass(className)
 }
 
+private val countPrefixCache = IdentityCache<BranchView, MutableMap<Int, LongArray>>()
+
+private fun countPrefixSums(
+    countBranch: BranchView,
+    countBasketIndex: Int,
+    countBasket: BasketData,
+    countLeaf: Map<String, Any?>,
+): LongArray =
+    countPrefixCache.getOrPut(countBranch) { mutableMapOf() }.getOrPut(countBasketIndex) {
+        val counts = decodeFlat(countBasket.data.copyOfRange(0, countBasket.dataLength), countLeaf)
+        val prefix = LongArray(counts.size + 1)
+        for (i in counts.indices) prefix[i + 1] = prefix[i] + (counts[i] as Number).toLong()
+        prefix
+    }
+
 private fun readCountedValues(
     dataBranch: BranchView,
     countBranch: BranchView?,
@@ -280,15 +346,14 @@ private fun readCountedValues(
         val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("нет fBasketSeek у счётчика")
         val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("нет fBasketBytes у счётчика")
         val countBasket = readBasket(read(countSeek, countNbytes))
-
         val countLeaf = cb.leaves.firstOrNull() ?: error("у счётчика нет листьев")
-        val counts = decodeFlat(countBasket.data.copyOfRange(0, countBasket.dataLength), countLeaf)
-        if (local >= counts.size) error("local=$local >= counts.size=${counts.size}")
+
+        val prefix = countPrefixSums(cb, countBasketIndex, countBasket, countLeaf)
+        if (local >= prefix.size - 1) error("local=$local >= counts.size=${prefix.size - 1}")
 
         val size = elementScalarSize(element)
-        var offsetElems = 0L
-        for (i in 0 until local) offsetElems += (counts[i] as Number).toLong()
-        val countElems = (counts[local] as Number).toLong()
+        val offsetElems = prefix[local]
+        val countElems = prefix[local + 1] - prefix[local]
         fromByte = (offsetElems * size).toInt()
         toByte = fromByte + (countElems * size).toInt()
     }
@@ -297,6 +362,25 @@ private fun readCountedValues(
     if (toByte > basket.data.size) error("toByte=$toByte выходит за пределы корзины")
     return decodeFlatByElement(basket.data.copyOfRange(fromByte, toByte), element)
 }
+
+private val containerBasketCache = IdentityCache<BranchView, MutableMap<Int, List<List<Any?>>>>()
+
+private fun decodedContainerBasketEntries(
+    dataBranch: BranchView,
+    basketIndex: Int,
+    basket: BasketData,
+    fTypeName: String,
+    streamers: Map<String, TStreamerInfo>,
+    counts: List<Any>,
+): List<List<Any?>> =
+    containerBasketCache.getOrPut(dataBranch) { mutableMapOf() }.getOrPut(basketIndex) {
+        val cursor = Cursor(basket.data)
+        val tagOffset = basket.keylen
+        counts.map { c ->
+            val n = (c as Number).toLong().toInt()
+            List(n) { decodeContainerField(cursor, fTypeName, streamers, tagOffset) }
+        }
+    }
 
 private fun readCountedContainerValues(
     dataBranch: BranchView,
@@ -314,39 +398,34 @@ private fun readCountedContainerValues(
     val local = (entry - dataBranch.basketEntryStart(basketIndex)).toInt()
     if (local < 0) error("local=$local < 0")
 
-    val cursor = Cursor(basket.data)
-    val tagOffset = basket.keylen
-    val results = ArrayList<Any?>()
     val offsets = basket.entryOffsets
-
     if (offsets != null) {
         if (local + 1 >= offsets.size) error("offsets короче, чем нужно")
+        val cursor = Cursor(basket.data)
+        val tagOffset = basket.keylen
         cursor.pointer = offsets[local]
         val toByte = offsets[local + 1]
+        val results = ArrayList<Any?>()
         while (cursor.pointer < toByte) results.add(decodeContainerField(cursor, fTypeName, streamers, tagOffset))
         check(cursor.pointer == toByte) { "курсор на ${cursor.pointer}, а конец записи $toByte" }
-    } else {
-        val cb = countBranch ?: error("у корзины нет entryOffset и нет ветки-счётчика — не определить границы")
-        val countBasketIndex = basketIndexFor(cb, entry)
-        if (countBasketIndex < 0) error("нет корзины ветки-счётчика для записи $entry")
-        check(cb.basketEntryStart(countBasketIndex) == dataBranch.basketEntryStart(basketIndex)) {
-            "ветка-счётчик и ветка данных по-разному разбиты на корзины"
-        }
-        val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("нет fBasketSeek у счётчика")
-        val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("нет fBasketBytes у счётчика")
-        val countBasket = readBasket(read(countSeek, countNbytes))
-        val countLeaf = cb.leaves.firstOrNull() ?: error("у счётчика нет листьев")
-        val counts = decodeFlat(countBasket.data.copyOfRange(0, countBasket.dataLength), countLeaf)
-        if (local >= counts.size) error("local=$local >= counts.size=${counts.size}")
-
-        var offsetElems = 0L
-        for (i in 0 until local) offsetElems += (counts[i] as Number).toLong()
-        val n = (counts[local] as Number).toLong().toInt()
-
-        repeat(offsetElems.toInt()) { decodeContainerField(cursor, fTypeName, streamers, tagOffset) }
-        repeat(n) { results.add(decodeContainerField(cursor, fTypeName, streamers, tagOffset)) }
+        return results
     }
-    return results
+
+    val cb = countBranch ?: error("у корзины нет entryOffset и нет ветки-счётчика — не определить границы")
+    val countBasketIndex = basketIndexFor(cb, entry)
+    if (countBasketIndex < 0) error("нет корзины ветки-счётчика для записи $entry")
+    check(cb.basketEntryStart(countBasketIndex) == dataBranch.basketEntryStart(basketIndex)) {
+        "ветка-счётчик и ветка данных по-разному разбиты на корзины"
+    }
+    val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("нет fBasketSeek у счётчика")
+    val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("нет fBasketBytes у счётчика")
+    val countBasket = readBasket(read(countSeek, countNbytes))
+    val countLeaf = cb.leaves.firstOrNull() ?: error("у счётчика нет листьев")
+    val counts = decodeFlat(countBasket.data.copyOfRange(0, countBasket.dataLength), countLeaf)
+    if (local >= counts.size) error("local=$local >= counts.size=${counts.size}")
+
+    val perEntry = decodedContainerBasketEntries(dataBranch, basketIndex, basket, fTypeName, streamers, counts)
+    return perEntry.getOrElse(local) { emptyList() }
 }
 
 private fun place(root: LinkedHashMap<String, Any?>, path: List<String>, value: Any?) {
@@ -413,13 +492,13 @@ private fun assembleSplitCollection(
                 problems += "${sub.nameOrUnknown()}: вложенный сплит внутри split-коллекции не поддержан"
                 continue
             }
-            val countMeta = countBranchMetaFor(tree, sub)
+            val countMeta = countBranchMetaForCached(tree, sub)
             val subView = sub.toBranchView()
             val countView = countMeta?.toBranchView()
 
             val ownerClass = branch.clonesElementClassName()
                 ?: error("нет objectClass у ${branch.nameOrUnknown()}")
-            val element = resolveFieldType(streamers, ownerClass, path)
+            val element = resolveFieldTypeCached(streamers, ownerClass, path)
                 ?: error("нет поля ${path.joinToString(".")} в $ownerClass (по цепочке вложенных классов)")
 
             val baseType = if (element.fType in 20..39) element.fType - 20 else element.fType
@@ -480,6 +559,11 @@ private fun readEntry(
     return null
 }
 
+private fun Meta.isSimpleLeafBranch(): Boolean =
+    subBranchMetas().isEmpty() &&
+            !(objectClassName() != null && splitLevelInt() == 0) &&
+            leafMap() != null
+
 /**
  * @param entry null -> все события ветки, иначе одно конкретное
  */
@@ -492,19 +576,32 @@ fun readBranchData(
     val streamers = ctx.streamers
     val read = ctx.read
 
-    val totalEntries = branch.toBranchView().numEntries
+    val bview = branch.toBranchView()
+    val totalEntries = bview.numEntries
     val problems = mutableListOf<String>()
 
-    val value: Any? = if (entry != null) {
-        require(entry in 0 until totalEntries) { "запись $entry вне диапазона 0..${totalEntries - 1}" }
-        try {
-            readEntry(tree, branch, entry, streamers, read, problems)
+    val value: Any? = when {
+        entry != null -> {
+            require(entry in 0 until totalEntries) { "запись $entry вне диапазона 0..${totalEntries - 1}" }
+            try {
+                readEntry(tree, branch, entry, streamers, read, problems)
+            } catch (e: Exception) {
+                problems += "${branch.nameOrUnknown()}: ${e.message}"
+                null
+            }
+        }
+
+        branch.isSimpleLeafBranch() -> try {
+            val column = readBranchColumn(bview, object : ByteSource {
+                override fun read(offset: Long, length: Int) = read(offset, length)
+            }, 0, totalEntries)
+            (0 until column.size).map { column[it] }
         } catch (e: Exception) {
             problems += "${branch.nameOrUnknown()}: ${e.message}"
-            null
+            (0 until totalEntries).map { null }
         }
-    } else {
-        (0 until totalEntries).map { e ->
+
+        else -> (0 until totalEntries).map { e ->
             try {
                 readEntry(tree, branch, e, streamers, read, problems)
             } catch (ex: Exception) {
