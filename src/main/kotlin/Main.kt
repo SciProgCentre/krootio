@@ -1,10 +1,7 @@
 package monkey1
 
-import monkey1.event.BranchView
-import monkey1.event.readBranchData
 import monkey1.event.readBranchesData
 import monkey1.utils.KRootFile
-import monkey1.utils.getBranch
 import java.io.File
 
 fun main() {
@@ -21,11 +18,11 @@ fun main() {
         "BmnTof400Hit",
         "BmnTof700Hit",
         "BmnCSCHit",
-        "BmnGemStripHit",
-        "BmnSiliconHit"
+      //  "BmnGemStripHit",
+      //  "BmnSiliconHit"
     )
 
-    val branches = kRootFile.getBranchesByNames(branchnames)
+    val branches = kRootFile.getBranchesList(branchnames)
 
     val event = readBranchesData(tree, branches, 6)
 

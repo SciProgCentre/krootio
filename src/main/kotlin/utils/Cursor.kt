@@ -9,11 +9,21 @@ class Cursor(
     var pointer: Int = 0
 ) {
 
-    fun u8(): Int = data[pointer++].toInt() and 0xFF
+    /** Throws with pointer/size context instead of letting a raw array access fail silently. */
+    private fun requireBytes(n: Int) {
+        if (pointer < 0 || pointer + n > data.size) {
+            throw IndexOutOfBoundsException(
+                "Cursor: need $n byte(s) at pointer=$pointer, but data.size=${data.size} (would need up to ${pointer + n})"
+            )
+        }
+    }
 
-    fun i8(): Byte = data[pointer++]
+    fun u8(): Int { requireBytes(1); return data[pointer++].toInt() and 0xFF }
+
+    fun i8(): Byte { requireBytes(1); return data[pointer++] }
 
     fun i16(): Short {
+        requireBytes(2)
         val v = ((data[pointer].toInt() and 0xFF) shl 8) or
                 (data[pointer + 1].toInt() and 0xFF)
         pointer += 2
@@ -23,6 +33,7 @@ class Cursor(
     fun u16(): Int = i16().toInt() and 0xFFFF
 
     fun i32(): Int {
+        requireBytes(4)
         var v = 0
         repeat(4) { v = (v shl 8) or (data[pointer++].toInt() and 0xFF) }
         return v
@@ -33,6 +44,7 @@ class Cursor(
     fun u32L(): Long = i32().toLong() and 0xFFFFFFFFL
 
     fun i64(): Long {
+        requireBytes(8)
         var v = 0L
         repeat(8) { v = (v shl 8) or (data[pointer++].toLong() and 0xFF) }
         return v
@@ -57,6 +69,7 @@ class Cursor(
         var length = u8()
         if (length == 255) length = i32()
         if (length == 0) return ""
+        requireBytes(length)
         val s = String(data, pointer, length, Charsets.ISO_8859_1)
         pointer += length
         return s

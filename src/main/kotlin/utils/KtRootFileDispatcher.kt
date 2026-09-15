@@ -39,17 +39,6 @@ private fun collectBranches(node: BranchView, result: MutableMap<String, BranchV
     }
 }
 
-/**
- * Finds one branch of [tree] by name.
- *
- * @param tree a tree node, as returned by [KRootFile.getTree]
- * @param branchName exact branch name (e.g. "StsVector", or "StsVector.fMvdHits" for a sub-branch)
- * @param recursive if true (default), also searches nested sub-branches of split branches
- * @return the branch's BranchView, or null if no branch with that name exists
- */
-fun getBranch(tree: BranchView, branchName: String, recursive: Boolean = true): BranchView? =
-    branchesByName(tree, recursive)[branchName]
-
 data class TreeReadContext(
     val streamers: Map<String, TStreamerInfo>,
     val read: (Long, Int) -> ByteArray,
@@ -89,7 +78,18 @@ class KRootFile private constructor(
     fun trees(): Map<String, BranchView> =
         treePaths().associateWith { getTree(it) }
 
-    fun getBranchesByNames(branchNames: List<String>): MutableList<BranchView> {
+    /**
+     * Finds one branch of [tree] by name.
+     *
+     * @param tree a tree node, as returned by [KRootFile.getTree]
+     * @param branchName exact branch name (e.g. "StsVector", or "StsVector.fMvdHits" for a sub-branch)
+     * @param recursive if true (default), also searches nested sub-branches of split branches
+     * @return the branch's BranchView, or null if no branch with that name exists
+     */
+    fun getBranch(tree: BranchView, branchName: String, recursive: Boolean = true): BranchView? =
+        branchesByName(tree, recursive)[branchName]
+
+    fun getBranchesList(branchNames: List<String>): MutableList<BranchView> {
         val branches = mutableListOf<BranchView>()
         for (name in branchNames) {
             for ((_, tree) in trees()) {
@@ -101,6 +101,10 @@ class KRootFile private constructor(
             }
         }
         return branches
+    }
+
+    fun getTreesList(treeNames: List<String>): MutableList<BranchView> {
+        return trees().values.filter { it.name in treeNames }.toMutableList()
     }
 
     /**

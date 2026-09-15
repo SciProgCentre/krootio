@@ -56,7 +56,7 @@ private class AsJagged(
 
     override fun basketArray(basket: BasketData): Column {
         val offsets = basket.entryOffsets
-            ?: error("корзина без fEntryOffset, а интерпретация ожидает переменную длину")
+            ?: error("basket without fEntryOffset, but interpretation expect dynamic length")
 
         val size = content.byteSize
         val entries = offsets.size - 1
@@ -67,7 +67,7 @@ private class AsJagged(
             val from = offsets[i] + headerBytes
             val to = offsets[i + 1]
             require(to >= from && to <= basket.dataLength) {
-                "некорректное смещение записи $i: $from..$to при длине ${basket.dataLength}"
+                "incorrect offset of $i: $from..$to with length ${basket.dataLength}"
             }
             out[i] = total
             total += (to - from) / size
@@ -96,7 +96,7 @@ fun interpretationOf(leaf: TLeaf, entryOffsetLen: Int): Interpretation {
         "TLeafL" -> Dtype.INT64
         "TLeafF" -> Dtype.FLOAT32
         "TLeafD" -> Dtype.FLOAT64
-        else -> error("лист ${leaf.className} не поддержан")
+        else -> error("the leaf ${leaf.className} unresolved")
     }
 
     return if (entryOffsetLen > 0) AsJagged(dtype) else AsDtype(dtype, leaf.fLen)

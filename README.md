@@ -10,28 +10,36 @@ val kRootFile = KRootFile.open("/path/file.root")
 ---
 ### Getting a tree
 ```
+// one tree
 val tree = kRootFile.getTree("bmndata;15")
+
+// several trees
+val trees = kRootFile.getTreesList(listOf("tree1", "tree2"))
 ```
 
 ---
 
 ### Getting a branch
 ```
- val branch = getBranch(tree, "StsVector")!!
+// one branch
+val branch = kRootFile.getBranch(tree, "StsVector")
+ 
+// several branches
+val branches = kRootFile.getBranchesList(listOf("StsVector", "StsHit"))
 ```
 
 ---
 
 ## Getting an event
 ```
-// for one entry
+// one entry
 val event = readBranchData(tree, branch, entry = 6)
 
-// for several entries
+// several entries
 val events = readBranchData(tree, branch, entryStart = 6, entryStop = 7)
 
-// for several branches
-val events = readBranchesData(tree, listOf(branch1, branch2, branch3), entryStart = 6)
+// several branches
+val events = readBranchesData(tree, listOf(branch1, branch2), entryStart = 1, entryStop = 100)
 ```
 ### The event stores as DataForge-Meta
 

@@ -7,6 +7,7 @@ import monkey1.utils.Cursor
 import monkey1.utils.IdentityCache
 import monkey1.utils.branchesByName
 import monkey1.utils.putAny
+import monkey1.utils.treeContext
 import space.kscience.dataforge.meta.Meta
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -40,35 +41,64 @@ private val TOBJECT_FIELDS = mapOf(
     "fBits" to FieldType(fType = 13, fArrayLength = 1, fTypeName = "UInt_t"),
 )
 
-private fun resolveFieldType(
+/**
+ * Looks for [name] among [className]'s own fields; if not found there, walks up its base
+ * classes (elements with elementClass == "TStreamerBase") and searches those too — ROOT
+ * streamer info only lists a class's own members, inherited fields live in the base class's
+ * own TStreamerInfo entry. TOBJECT_FIELDS remains the fallback for TObject specifically,
+ * since TObject itself usually has no TStreamerInfo entry in the file to walk into.
+ */
+private fun findField(
     streamers: Map<String, TStreamerInfo>,
-    ownerClass: String,
-    segments: List<String>,
-): FieldType? {
-    var currentClass = ownerClass
-    for ((idx, raw) in segments.withIndex()) {
-        val name = raw.substringBefore("[")
-        val element = streamers[currentClass]?.fElements?.firstOrNull { it.fName == name }
-        if (element == null) {
-            if (idx == segments.lastIndex) TOBJECT_FIELDS[name]?.let { return it }
-            return null
-        }
-        if (idx == segments.lastIndex) return element.asFieldType()
-        currentClass = element.fTypeName.trimEnd('*').trim()
+    className: String,
+    name: String,
+    visited: MutableSet<String> = mutableSetOf(),
+): TStreamerElement? {
+    if (!visited.add(className)) return null
+    val info = streamers[className] ?: return null
+    info.fElements.firstOrNull { it.elementClass != "TStreamerBase" && it.fName == name }?.let { return it }
+    for (base in info.fElements) {
+        if (base.elementClass != "TStreamerBase") continue
+        findField(streamers, base.fName, name, visited)?.let { return it }
     }
     return null
 }
 
-private val resolvedFieldTypeCache = IdentityCache<Map<String, TStreamerInfo>, MutableMap<String, FieldType?>>()
+private fun resolveFieldType(
+    streamers: Map<String, TStreamerInfo>,
+    ownerClass: String,
+    segments: List<String>,
+): FieldType {
+    var currentClass = ownerClass
+    for ((idx, raw) in segments.withIndex()) {
+        val name = raw.substringBefore("[")
+        val element = findField(streamers, currentClass, name)
+        if (element == null) {
+            if (idx == segments.lastIndex) TOBJECT_FIELDS[name]?.let { return it }
+            val info = streamers[currentClass]
+            if (info == null) {
+                error("no streamer info for class \"$currentClass\" (streamers map has ${streamers.size} classes, e.g. ${streamers.keys.take(5)}) while resolving ${segments.joinToString(".")} in $ownerClass")
+            }
+            val own = info.fElements.filter { it.elementClass != "TStreamerBase" }.joinToString { it.fName }
+            val bases = info.fElements.filter { it.elementClass == "TStreamerBase" }.joinToString { it.fName }
+            error("class \"$currentClass\" and its base classes ($bases) have no field \"$name\" (own fields: $own) while resolving ${segments.joinToString(".")} in $ownerClass")
+        }
+        if (idx == segments.lastIndex) return element.asFieldType()
+        currentClass = element.fTypeName.trimEnd('*').trim()
+    }
+    error("empty field path for $ownerClass")
+}
+
+private val resolvedFieldTypeCache = IdentityCache<Map<String, TStreamerInfo>, MutableMap<String, FieldType>>()
 
 private fun resolveFieldTypeCached(
     streamers: Map<String, TStreamerInfo>,
     ownerClass: String,
     segments: List<String>,
-): FieldType? {
+): FieldType {
     val key = "$ownerClass#${segments.joinToString(".")}"
     val perTree = resolvedFieldTypeCache.getOrPut(streamers) { mutableMapOf() }
-    if (perTree.containsKey(key)) return perTree[key]
+    perTree[key]?.let { return it }
     val resolved = resolveFieldType(streamers, ownerClass, segments)
     perTree[key] = resolved
     return resolved
@@ -191,20 +221,31 @@ private fun readObjectEntry(
     val offsets = basket.entryOffsets
     val from: Int
     val to: Int
+    val usedOffsets: Boolean
     if (offsets != null) {
         if (local + 1 >= offsets.size) return null
         from = offsets[local]
         to = offsets[local + 1]
+        usedOffsets = true
     } else {
         if (basket.numEntries <= 0) return null
         val size = basket.dataLength / basket.numEntries
         from = local * size
         to = from + size
+        usedOffsets = false
     }
+
     if (from < 0 || to > basket.data.size || to <= from) return null
 
-    val bytes = basket.data.copyOfRange(from, to)
-    return ObjectStream(bytes, from + basket.keylen, streamers).readClass(className)
+    val stream = ObjectStream(basket.data, basket.keylen, streamers)
+    stream.cursor.pointer = from
+    val result = stream.readEntryObject(className)
+    if (stream.cursor.pointer != to) {
+        System.err.println(
+            "[readObjectEntry] WARNING entry=$entry consumed=${stream.cursor.pointer - from} expected=${to - from}"
+        )
+    }
+    return result
 }
 
 private val countPrefixCache = IdentityCache<BranchView, MutableMap<Int, LongArray>>()
@@ -286,9 +327,23 @@ private fun decodedContainerBasketEntries(
         val tagOffset = basket.keylen
         counts.map { c ->
             val n = (c as Number).toLong().toInt()
-            List(n) { decodeContainerField(cursor, fTypeName, streamers, tagOffset) }
+            if (isStlInClones(fTypeName)) decodeStlBlockInClones(cursor, fTypeName, n, streamers, tagOffset)
+            else List(n) { decodeContainerField(cursor, fTypeName, streamers, tagOffset) }
         }
     }
+
+private fun cloneCount(cb: BranchView, entry: Long, read: (Long, Int) -> ByteArray): Int {
+    val countBasketIndex = basketIndexFor(cb, entry)
+    if (countBasketIndex < 0) error("no counter branch basket for entry $entry")
+    val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("counter branch has no fBasketSeek")
+    val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("counter branch has no fBasketBytes")
+    val countBasket = readBasket(read(countSeek, countNbytes))
+    val countLeaf = cb.leaf ?: error("counter branch has no leaf")
+    val prefix = countPrefixSums(cb, countBasketIndex, countBasket, countLeaf)
+    val local = (entry - cb.basketEntryStart(countBasketIndex)).toInt()
+    if (local !in 0 until prefix.size - 1) error("local=$local out of counter range ${prefix.size - 1}")
+    return (prefix[local + 1] - prefix[local]).toInt()
+}
 
 private fun readCountedContainerValues(
     dataBranch: BranchView,
@@ -297,6 +352,7 @@ private fun readCountedContainerValues(
     fTypeName: String,
     streamers: Map<String, TStreamerInfo>,
     read: (Long, Int) -> ByteArray,
+    knownCount: Int? = null,
 ): List<Any?> {
     val basketIndex = basketIndexFor(dataBranch, entry)
     if (basketIndex < 0) error("there are no basket for $entry")
@@ -313,6 +369,17 @@ private fun readCountedContainerValues(
         val tagOffset = basket.keylen
         cursor.pointer = offsets[local]
         val toByte = offsets[local + 1]
+        if (isStlInClones(fTypeName)) {
+            // One header for all clones of the entry: the number of clones must come from the counter branch.
+            val n = when {
+                countBranch != null -> cloneCount(countBranch, entry, read)
+                knownCount != null -> knownCount
+                else -> error("$fTypeName in clones: no counter branch and no known clone count")
+            }
+            val block = decodeStlBlockInClones(cursor, fTypeName, n, streamers, tagOffset)
+            check(cursor.pointer == toByte) { "cursor at ${cursor.pointer}, but the entry ends at $toByte" }
+            return block
+        }
         val results = ArrayList<Any?>()
         while (cursor.pointer < toByte) results.add(decodeContainerField(cursor, fTypeName, streamers, tagOffset))
         check(cursor.pointer == toByte) { "cursor at ${cursor.pointer}, but the entry ends at $toByte" }
@@ -405,13 +472,20 @@ private fun assembleSplitCollection(
             val ownerClass = branch.clonesElementClassName
                 ?: error("no objectClass for ${branch.name}")
             val element = resolveFieldTypeCached(streamers, ownerClass, path)
-                ?: error("no field ${path.joinToString(".")} in $ownerClass (following the chain of nested classes)")
 
             val baseType = if (element.fType in 20..39) element.fType - 20 else element.fType
             val isContainer = baseScalarSize(baseType) == 0
 
             if (isContainer) {
-                val values = readCountedContainerValues(sub, countView, entry, element.fTypeName, streamers, read)
+                val values = try {
+                    readCountedContainerValues(
+                        sub, countView, entry, element.fTypeName, streamers, read,
+                        knownCount = objects.size.takeIf { it > 0 },
+                    )
+                } catch (e: Exception) {
+                    System.err.println("[assembleSplitCollection] FAIL ${sub.name} type=${element.fTypeName} countView=${countView?.name} : $e")
+                    throw e
+                }
                 ensure(values.size)
                 values.forEachIndexed { i, v -> place(objects[i], path, v) }
             } else {
@@ -470,11 +544,6 @@ private fun BranchView.isSimpleLeafBranch(): Boolean =
             !(objectClassName != null && splitLevel == 0) &&
             leaf != null
 
-/**
- * Resolves an [entryStart]/[entryStop] pair into a valid `[start, stop)` range within
- * `0 until totalEntries`. Negative values count from the end, same convention as
- * [readBranchColumn] and Python-style slicing (`-1` = last entry).
- */
 private fun resolveRange(totalEntries: Long, entryStart: Long, entryStop: Long?): Pair<Long, Long> {
     val start = if (entryStart < 0) (totalEntries + entryStart).coerceIn(0, totalEntries) else entryStart.coerceIn(0, totalEntries)
     val stopRaw = entryStop ?: totalEntries
@@ -506,7 +575,7 @@ fun readBranchData(
     entryStart: Long = 0,
     entryStop: Long? = null,
 ): Meta {
-    val ctx = monkey1.utils.treeContext(tree)
+    val ctx = treeContext(tree)
     val streamers = ctx.streamers
     val read = ctx.read
 
@@ -562,6 +631,7 @@ fun readBranchData(
 
 /**
  * Reads several branches of the same [tree] together, aligned by entry — one pass over the
+ * requested range instead of one independent [readBranchData] call per branch.
  *
  * @param tree the tree [branches] belong to (see `KRootFile.getTree`)
  * @param branches the branches to read (see `getBranch`/`branchesByName`); must all belong to [tree]
@@ -585,7 +655,7 @@ fun readBranchesData(
     entryStop: Long? = null,
 ): Meta {
     require(branches.isNotEmpty()) { "branches must not be empty" }
-    val ctx = monkey1.utils.treeContext(tree)
+    val ctx = treeContext(tree)
     val streamers = ctx.streamers
     val read = ctx.read
     val source = object : ByteSource {
