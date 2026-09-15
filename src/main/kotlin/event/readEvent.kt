@@ -471,20 +471,40 @@ private fun BranchView.isSimpleLeafBranch(): Boolean =
             leaf != null
 
 /**
+ * Resolves an [entryStart]/[entryStop] pair into a valid `[start, stop)` range within
+ * `0 until totalEntries`. Negative values count from the end, same convention as
+ * [readBranchColumn] and Python-style slicing (`-1` = last entry).
+ */
+private fun resolveRange(totalEntries: Long, entryStart: Long, entryStop: Long?): Pair<Long, Long> {
+    val start = if (entryStart < 0) (totalEntries + entryStart).coerceIn(0, totalEntries) else entryStart.coerceIn(0, totalEntries)
+    val stopRaw = entryStop ?: totalEntries
+    val stop = (if (stopRaw < 0) totalEntries + stopRaw else stopRaw).coerceIn(start, totalEntries)
+    return start to stop
+}
+
+/**
  * Reads a ROOT [branch]'s data and returns it as a [Meta] tree.
  *
  * @param tree the tree [branch] belongs to (see `KRootFile.getTree`)
  * @param branch the branch to read (see `getBranch`/`branchesByName`)
- * @param entry index of the entry to read, or `null` (default) to read every entry
- * @return a [Meta] node with `"branch"` (its name), `"entry"` (if [entry] was given),
- *   `"value"` (the decoded data — a single entry, or a list of all entries), and
- *   `"problems"` (decode errors)
+ * @param entry index of a single entry to read; if given, [entryStart]/[entryStop] are ignored
+ *   and the result is that one entry's value (not wrapped in a list)
+ * @param entryStart first entry of the range to read (inclusive) when [entry] is `null`;
+ *   negative counts from the end. Default 0
+ * @param entryStop entry to stop before (exclusive) when [entry] is `null`; negative counts
+ *   from the end. Default `null` = through the last entry
+ * @return a [Meta] node with `"branch"` (its name), `"entry"` (if [entry] was given) or
+ *   `"entryStart"`/`"entryStop"` (if a range was requested), `"value"` (the decoded data —
+ *   a single entry, or a list for the requested range), and `"problems"` (decode errors, if
+ *   any — individual failures don't abort the read)
  * @throws IllegalArgumentException if [entry] is out of range
  */
 fun readBranchData(
     tree: BranchView,
     branch: BranchView,
     entry: Long? = null,
+    entryStart: Long = 0,
+    entryStop: Long? = null,
 ): Meta {
     val ctx = monkey1.utils.treeContext(tree)
     val streamers = ctx.streamers
@@ -492,6 +512,8 @@ fun readBranchData(
 
     val totalEntries = branch.numEntries
     val problems = mutableListOf<String>()
+    val rangeRequested = entryStart != 0L || entryStop != null
+    val (start, stop) = resolveRange(totalEntries, entryStart, entryStop)
 
     val value: Any? = when {
         entry != null -> {
@@ -507,14 +529,14 @@ fun readBranchData(
         branch.isSimpleLeafBranch() -> try {
             val column = readBranchColumn(branch, object : ByteSource {
                 override fun read(offset: Long, length: Int) = read(offset, length)
-            }, 0, totalEntries)
+            }, start, stop)
             (0 until column.size).map { column[it] }
         } catch (e: Exception) {
             problems += "${branch.name}: ${e.message}"
-            (0 until totalEntries).map { null }
+            (start until stop).map { null }
         }
 
-        else -> (0 until totalEntries).map { e ->
+        else -> (start until stop).map { e ->
             try {
                 readEntry(tree, branch, e, streamers, read, problems)
             } catch (ex: Exception) {
@@ -526,7 +548,93 @@ fun readBranchData(
 
     return Meta {
         "branch" put branch.name
-        entry?.let { "entry" put it }
+        when {
+            entry != null -> "entry" put entry
+            rangeRequested -> {
+                "entryStart" put start
+                "entryStop" put stop
+            }
+        }
+        if (problems.isNotEmpty()) putAny("problems", problems)
+        putAny("value", value)
+    }
+}
+
+/**
+ * Reads several branches of the same [tree] together, aligned by entry — one pass over the
+ *
+ * @param tree the tree [branches] belong to (see `KRootFile.getTree`)
+ * @param branches the branches to read (see `getBranch`/`branchesByName`); must all belong to [tree]
+ * @param entry index of a single entry to read; if given, [entryStart]/[entryStop] are ignored
+ *   and the result is one record for that entry (not wrapped in a list)
+ * @param entryStart first entry of the range to read (inclusive) when [entry] is `null`;
+ *   negative counts from the end. Default 0
+ * @param entryStop entry to stop before (exclusive) when [entry] is `null`; negative counts
+ *   from the end. Default `null` = through the last entry
+ * @return a [Meta] node with `"branches"` (their names), `"entry"` (if [entry] was given) or
+ *   `"entryStart"`/`"entryStop"` (otherwise), `"value"` (a record — a map from branch name to
+ *   its value at that entry — or a list of records, one per entry in the range), and
+ *   `"problems"` (decode errors, if any — individual failures don't abort the read)
+ * @throws IllegalArgumentException if [entry] is out of range, or [branches] is empty
+ */
+fun readBranchesData(
+    tree: BranchView,
+    branches: List<BranchView>,
+    entry: Long? = null,
+    entryStart: Long = 0,
+    entryStop: Long? = null,
+): Meta {
+    require(branches.isNotEmpty()) { "branches must not be empty" }
+    val ctx = monkey1.utils.treeContext(tree)
+    val streamers = ctx.streamers
+    val read = ctx.read
+    val source = object : ByteSource {
+        override fun read(offset: Long, length: Int) = read(offset, length)
+    }
+
+    val totalEntries = tree.numEntries
+    val problems = mutableListOf<String>()
+    if (entry != null) require(entry in 0 until totalEntries) { "entry $entry is out of range 0..${totalEntries - 1}" }
+    val (start, stop) = if (entry != null) entry to (entry + 1) else resolveRange(totalEntries, entryStart, entryStop)
+
+    fun valueGetterFor(branch: BranchView): (Long) -> Any? {
+        if (branch.isSimpleLeafBranch()) {
+            val column = try {
+                readBranchColumn(branch, source, start, stop)
+            } catch (e: Exception) {
+                problems += "${branch.name}: ${e.message}"
+                null
+            }
+            return { e -> column?.let { col -> val i = (e - start).toInt(); if (i in 0 until col.size) col[i] else null } }
+        }
+        return { e ->
+            try {
+                readEntry(tree, branch, e, streamers, read, problems)
+            } catch (ex: Exception) {
+                problems += "${branch.name} entry $e: ${ex.message}"
+                null
+            }
+        }
+    }
+
+    val getters = branches.map { it.name to valueGetterFor(it) }
+
+    fun recordAt(e: Long): LinkedHashMap<String, Any?> {
+        val record = LinkedHashMap<String, Any?>()
+        for ((name, getter) in getters) record[name] = getter(e)
+        return record
+    }
+
+    val value: Any? = if (entry != null) recordAt(entry) else (start until stop).map { recordAt(it) }
+
+    return Meta {
+        putAny("branches", branches.map { it.name })
+        if (entry != null) {
+            "entry" put entry
+        } else {
+            "entryStart" put start
+            "entryStop" put stop
+        }
         if (problems.isNotEmpty()) putAny("problems", problems)
         putAny("value", value)
     }

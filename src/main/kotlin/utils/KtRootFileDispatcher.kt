@@ -1,12 +1,16 @@
 package monkey1.utils
 
-import monkey1.events.BranchView
+import monkey1.event.BranchView
 import monkey1.models.KtRootFile
+import monkey1.models.ObjectEntry
 import monkey1.models.TStreamerInfo
 import monkey1.models.collectObjectTree
 import monkey1.parsers.getKtRootFile
 import space.kscience.dataforge.meta.Meta
 import java.util.IdentityHashMap
+import kotlin.collections.component1
+import kotlin.collections.component2
+import kotlin.collections.iterator
 
 class IdentityCache<K, V> {
     private val entries = IdentityHashMap<K, V>()
@@ -66,19 +70,45 @@ class KRootFile private constructor(
         ByteArray(length).also { handle.seek(offset); handle.readFully(it) }
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private val objectsByKey: Map<String, Any?> by lazy {
+    private val objectEntries: List<ObjectEntry> by lazy {
         collectObjectTree(ktRootFile.dataRecords.objectsList.list, includeDirectoryNodes = false)
-            .associate { it.metaKey to it.value }
+    }
+
+    private val objectsByKey: Map<String, Any?> by lazy {
+        objectEntries.associate { it.metaKey to it.value }
     }
 
     private val treeByPath = HashMap<String, BranchView>()
 
+    private fun treePaths(): List<String> =
+        objectEntries.filter { it.key?.className == "TTree" }.map { it.metaKey }
+
     /**
-     * Returns the tree at the given path, resolving it on first
+     * All trees in the file as BranchView, keyed by path.
+     */
+    fun trees(): Map<String, BranchView> =
+        treePaths().associateWith { getTree(it) }
+
+    fun getBranchesByNames(branchNames: List<String>): MutableList<BranchView> {
+        val branches = mutableListOf<BranchView>()
+        for (name in branchNames) {
+            for ((_, tree) in trees()) {
+                val branch = getBranch(tree, name)
+                if (branch != null) {
+                    println("branch $name / tree ${tree.name} / branch ${branch.name} ")
+                    branches.add(branch)
+                }
+            }
+        }
+        return branches
+    }
+
+    /**
+     * Returns the tree at the given path as a typed [BranchView], resolving it on first
      * access and returning the same cached instance on subsequent calls.
      *
-     * @param path object path within the file
+     * @param path object path within the file, e.g. "bmndata;15" (see [treePaths] to
+     *   discover paths instead of hardcoding them)
      * @return the tree's BranchView (pass it to [getBranch] / [branchesByName] / readBranchData)
      */
     @Suppress("UNCHECKED_CAST")

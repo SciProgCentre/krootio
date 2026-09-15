@@ -37,12 +37,12 @@ private class BasketHeader(
 private fun readBasketHeader(record: ByteArray): BasketHeader {
     val buf = ByteBuffer.wrap(record).order(ByteOrder.BIG_ENDIAN)
     val key = readTKey(buf)
-    buf.short                     // TBasket version
+    buf.short                     // версия TBasket
     buf.int                       // fBufferSize
     val fNevBufSize = buf.int
     val fNevBuf = buf.int
     val fLast = buf.int
-    buf.get()                     // flag
+    buf.get()                     // флаг
     return BasketHeader(key, fNevBufSize, fNevBuf, fLast, buf.position())
 }
 

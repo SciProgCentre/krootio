@@ -11,7 +11,6 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-
 private fun readHeader(mappedHeader: ByteBuffer): FileHeader {
 
     if(mappedHeader.int != 0x726F6F74) {
@@ -148,7 +147,7 @@ private fun parseFileSegments(
 }
 
 /**
- * The function reads the ROOT file metadata and collect it in RootFileMetadata class.
+ * Reads the ROOT file metadata and collect it in RootFileMetadata class.
  * The most important segments for data reading is StreamerInfo and TDirectory.
  * */
 fun getKtRootFile(filepath: String): KtRootFile {
