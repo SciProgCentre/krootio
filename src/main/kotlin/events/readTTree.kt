@@ -84,7 +84,6 @@ class BranchView(val members: Map<String, Any?>) {
     val basketSeek: LongArray by lazy { longs("fBasketSeek") }
     val basketBytes: LongArray by lazy { longs("fBasketBytes") }
 
-    /** fBasketEntry: границы записей, длина = numBaskets + 1. */
     val entryOffsets: LongArray by lazy { longs("fBasketEntry") }
 
     val numBaskets: Int get() = (members["fWriteBasket"] as? Number)?.toInt() ?: 0
@@ -111,7 +110,6 @@ class BranchView(val members: Map<String, Any?>) {
     fun basketEntryStart(i: Int): Long = entryOffsets.getOrElse(i) { 0L }
     fun basketEntryStop(i: Int): Long = entryOffsets.getOrElse(i + 1) { numEntries }
 
-    /** Номера корзин, покрывающих диапазон записей. */
     fun basketsForRange(entryStart: Long, entryStop: Long): IntRange {
         var first = 0
         var last = -1
@@ -126,17 +124,6 @@ class BranchView(val members: Map<String, Any?>) {
     }
 }
 
-/**
- * Чтение диапазона записей ветки.
- *
- * Читаются только те корзины, что попадают в диапазон; лишнее по краям
- * отрезается, потому что границы корзин с запрошенным диапазоном
- * не совпадают.
- *
- * @param entryStart первая запись; отрицательное значение считается с конца
- * @param entryStop  первая исключённая запись; null означает до конца
- * @param executor   если задан, корзины распаковываются параллельно
- */
 fun readBranchColumn(
     branch: BranchView,
     source: ByteSource,
@@ -177,7 +164,6 @@ fun readBranchColumn(
 
     val combined = Column.concat(columns)
 
-    // обрезка до точных границ
     val firstBasketEntry = branch.basketEntryStart(range.first)
     val from = (start - firstBasketEntry).toInt()
     val to = from + (stop - start).toInt()

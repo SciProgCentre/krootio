@@ -3,6 +3,7 @@ package monkey1.events
 import monkey1.models.TStreamerElement
 import monkey1.models.TStreamerInfo
 import monkey1.parsers.ObjectStream
+import monkey1.utils.Cursor
 import monkey1.utils.putAny
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.Value
@@ -14,14 +15,6 @@ import space.kscience.dataforge.meta.int
 import space.kscience.dataforge.meta.string
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-
-// Проверить перед использованием: .string/.int — коэрсия Value у DataForge Meta;
-// Value.list — список Value для листового значения-массива (fBasketSeek и т.п.).
-// Если сигнатуры в вашей версии библиотеки другие, поправить valueToAny/Meta-акцессоры ниже.
-
-// ==================================================================
-// Meta -> Map/List/scalar, обратное к putAny
-// ==================================================================
 
 private fun valueToAny(v: Value): Any? = when (v.type) {
     ValueType.NULL -> null
@@ -45,10 +38,6 @@ fun metaToAny(m: Meta): Any? {
 @Suppress("UNCHECKED_CAST")
 private fun Meta.toBranchView(): BranchView = BranchView(metaToAny(this) as Map<String, Any?>)
 
-// ==================================================================
-// навигация по веткам напрямую по Meta
-// ==================================================================
-
 private fun Meta.subBranchMetas(): List<Meta> =
     this["fBranches"]?.items?.entries
         ?.filter { it.key.toString().startsWith("item") }
@@ -71,9 +60,6 @@ private fun Meta.splitLevelInt(): Int = this["fSplitLevel"]?.int ?: 0
 private fun Meta.branchFType(): Int? = this["fType"]?.int
 private fun Meta.nameOrUnknown(): String = this["fName"]?.string ?: "?"
 
-// fLeafCount раньше резолвился по ссылочному равенству объектов при парсинге.
-// В Meta общие объекты вместо повторной записи хранятся как {"_ref": "путь.до.оригинала"}
-// (см. putAny/anyToMeta), поэтому ветку-счётчик находим по этому пути, а не по identity.
 private fun countBranchMetaFor(tree: Meta, subBranch: Meta): Meta? {
     val refPath = subBranch["fLeaves"]["item0"]["fLeafCount"]["_ref"]?.let { it.string } ?: return null
     val ownerSegments = refPath.removePrefix("value.").split(".").dropLast(2)
@@ -82,10 +68,6 @@ private fun countBranchMetaFor(tree: Meta, subBranch: Meta): Meta? {
     for (seg in ownerSegments) node = node[seg] ?: return null
     return node
 }
-
-// ==================================================================
-// вырезание байт одной записи из корзины (логика не менялась)
-// ==================================================================
 
 private fun basketIndexFor(branch: BranchView, entry: Long): Int {
     for (i in 0 until branch.numBaskets) {
@@ -102,9 +84,6 @@ private fun baseScalarSize(fType: Int): Int = when (fType) {
     else -> 0
 }
 
-// Обёртка над TStreamerElement — нужна, чтобы завести служебные поля TObject
-// (fUniqueID/fBits), которых в fElements пользовательских классов нет вообще:
-// ROOT пишет их как часть базового TObject, а не как обычный streamer-элемент.
 private data class FieldType(val fType: Int, val fArrayLength: Int, val fTypeName: String)
 
 private fun TStreamerElement.asFieldType() = FieldType(fType, fArrayLength, fTypeName)
@@ -114,10 +93,6 @@ private val TOBJECT_FIELDS = mapOf(
     "fBits" to FieldType(fType = 13, fArrayLength = 1, fTypeName = "UInt_t"),
 )
 
-// Идёт по составному пути ("fParamFirst.fUniqueID") через вложенные классы:
-// на каждом промежуточном сегменте берёт fTypeName элемента как класс следующего
-// уровня. Последний сегмент — либо обычный streamer-элемент, либо служебное
-// поле TObject (fUniqueID/fBits), которое явно не описано ни в одном классе.
 private fun resolveFieldType(
     streamers: Map<String, TStreamerInfo>,
     ownerClass: String,
@@ -137,8 +112,6 @@ private fun resolveFieldType(
     return null
 }
 
-// Размер и тип поля внутри одного элемента сплит-коллекции берём из
-// TStreamerElement (TLeaf в этих файлах не резолвлен — fLeaves всегда null).
 private fun elementScalarSize(el: FieldType): Int {
     val isFixedArray = el.fType in 20..39
     val base = if (isFixedArray) el.fType - 20 else el.fType
@@ -307,8 +280,7 @@ private fun readCountedValues(
         val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("нет fBasketSeek у счётчика")
         val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("нет fBasketBytes у счётчика")
         val countBasket = readBasket(read(countSeek, countNbytes))
-        // NB: счётчик тоже читается через TLeaf, который в этих файлах не резолвлен —
-        // этот путь реально сработает только если у корзины данных нет своего entryOffset.
+
         val countLeaf = cb.leaves.firstOrNull() ?: error("у счётчика нет листьев")
         val counts = decodeFlat(countBasket.data.copyOfRange(0, countBasket.dataLength), countLeaf)
         if (local >= counts.size) error("local=$local >= counts.size=${counts.size}")
@@ -342,17 +314,17 @@ private fun readCountedContainerValues(
     val local = (entry - dataBranch.basketEntryStart(basketIndex)).toInt()
     if (local < 0) error("local=$local < 0")
 
-    val cursor = ContainerCursor(basket.data)
+    val cursor = Cursor(basket.data)
     val tagOffset = basket.keylen
     val results = ArrayList<Any?>()
     val offsets = basket.entryOffsets
 
     if (offsets != null) {
         if (local + 1 >= offsets.size) error("offsets короче, чем нужно")
-        cursor.p = offsets[local]
+        cursor.pointer = offsets[local]
         val toByte = offsets[local + 1]
-        while (cursor.p < toByte) results.add(decodeContainerField(cursor, fTypeName, streamers, tagOffset))
-        check(cursor.p == toByte) { "курсор на ${cursor.p}, а конец записи $toByte" }
+        while (cursor.pointer < toByte) results.add(decodeContainerField(cursor, fTypeName, streamers, tagOffset))
+        check(cursor.pointer == toByte) { "курсор на ${cursor.pointer}, а конец записи $toByte" }
     } else {
         val cb = countBranch ?: error("у корзины нет entryOffset и нет ветки-счётчика — не определить границы")
         val countBasketIndex = basketIndexFor(cb, entry)
@@ -376,10 +348,6 @@ private fun readCountedContainerValues(
     }
     return results
 }
-
-// ==================================================================
-// сборка сплитованной структуры
-// ==================================================================
 
 private fun place(root: LinkedHashMap<String, Any?>, path: List<String>, value: Any?) {
     var node = root
@@ -511,10 +479,6 @@ private fun readEntry(
     problems += "${branch.nameOrUnknown()}: неподдержанная структура ветки"
     return null
 }
-
-// ==================================================================
-// публичный вход
-// ==================================================================
 
 /**
  * @param entry null -> все события ветки, иначе одно конкретное
