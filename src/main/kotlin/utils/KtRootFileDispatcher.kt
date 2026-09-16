@@ -12,10 +12,6 @@ import kotlin.collections.component1
 import kotlin.collections.component2
 import kotlin.collections.iterator
 
-/**
- * Map with a fixed capacity that evicts the least recently used entry.
- * Access order: [get]/[getOrPut] on an existing key make it the most recent.
- */
 class LruCache<K, V>(val capacity: Int) : LinkedHashMap<K, V>(16, 0.75f, true) {
     init {
         require(capacity > 0) { "capacity must be positive: $capacity" }

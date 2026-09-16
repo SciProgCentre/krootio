@@ -25,6 +25,8 @@ dependencies {
     implementation("org.tukaani:xz:1.10") // tag XZ, compression codes 2xx
     implementation("com.github.luben:zstd-jni:1.5.6-8") // tag ZS, compression codes 5xx
 
+    testImplementation("org.junit.jupiter:junit-jupiter:5.9.2")
+
 }
 
 kotlin {
