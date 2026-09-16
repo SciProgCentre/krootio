@@ -1,36 +1,38 @@
 package monkey1.utils
 
 import monkey1.event.BranchView
+import monkey1.event.ReadCaches
 import monkey1.models.KtRootFile
 import monkey1.models.ObjectEntry
 import monkey1.models.TStreamerInfo
 import monkey1.models.collectObjectTree
 import monkey1.parsers.getKtRootFile
 import space.kscience.dataforge.meta.Meta
-import java.util.IdentityHashMap
 import kotlin.collections.component1
 import kotlin.collections.component2
 import kotlin.collections.iterator
 
-class IdentityCache<K, V> {
-    private val entries = IdentityHashMap<K, V>()
+/**
+ * Map with a fixed capacity that evicts the least recently used entry.
+ * Access order: [get]/[getOrPut] on an existing key make it the most recent.
+ */
+class LruCache<K, V>(val capacity: Int) : LinkedHashMap<K, V>(16, 0.75f, true) {
+    init {
+        require(capacity > 0) { "capacity must be positive: $capacity" }
+    }
 
-    fun getOrPut(key: K, compute: () -> V): V =
-        entries.getOrPut(key, compute)
-
-    fun get(key: K): V? = entries[key]
-    fun put(key: K, value: V) { entries[key] = value }
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean = size > capacity
 }
 
-private val branchNameCache = IdentityCache<BranchView, MutableMap<Boolean, Map<String, BranchView>>>()
-
-fun branchesByName(tree: BranchView, recursive: Boolean = true): Map<String, BranchView> =
-    branchNameCache.getOrPut(tree) { mutableMapOf() }
-        .getOrPut(recursive) {
-            val result = LinkedHashMap<String, BranchView>()
-            collectBranches(tree, result, recursive)
-            result
-        }
+fun branchesByName(tree: BranchView, recursive: Boolean = true): Map<String, BranchView> {
+    fun collect(): Map<String, BranchView> {
+        val result = LinkedHashMap<String, BranchView>()
+        collectBranches(tree, result, recursive)
+        return result
+    }
+    val caches = tree.context?.caches ?: return collect()
+    return caches.branchNames.getOrPut(tree) { mutableMapOf() }.getOrPut(recursive, ::collect)
+}
 
 private fun collectBranches(node: BranchView, result: MutableMap<String, BranchView>, recursive: Boolean) {
     for (branch in node.subBranches) {
@@ -42,12 +44,13 @@ private fun collectBranches(node: BranchView, result: MutableMap<String, BranchV
 data class TreeReadContext(
     val streamers: Map<String, TStreamerInfo>,
     val read: (Long, Int) -> ByteArray,
-)
-
-private val treeContexts = IdentityCache<BranchView, TreeReadContext>()
+) {
+    /** Caches of the file this context belongs to; they live and die with the [KRootFile]. */
+    val caches: ReadCaches = ReadCaches()
+}
 
 fun treeContext(tree: BranchView): TreeReadContext =
-    treeContexts.get(tree) ?: error("дерево получено не через RootFile.getTree()")
+    tree.context ?: error("дерево получено не через RootFile.getTree()")
 
 class KRootFile private constructor(
     filePath: String,
@@ -68,6 +71,9 @@ class KRootFile private constructor(
     }
 
     private val treeByPath = HashMap<String, BranchView>()
+
+    /** One context (and so one set of caches) for the whole file: all trees share the streamers and the handle. */
+    private val context = TreeReadContext(streamers, read)
 
     private fun treePaths(): List<String> =
         objectEntries.filter { it.key?.className == "TTree" }.map { it.metaKey }
@@ -120,14 +126,15 @@ class KRootFile private constructor(
         treeByPath.getOrPut(path) {
             val raw = objectsByKey[path] as? Map<String, Any?>
                 ?: error("объект по пути не найден или это не дерево: $path")
-            val view = BranchView(raw)
-            treeContexts.put(view, TreeReadContext(streamers, read))
-            view
+            BranchView(raw, context)
         }
 
     fun toMeta(): Meta = ktRootToMeta(ktRootFile)
 
-    override fun close() = handle.close()
+    override fun close() {
+        context.caches.clear()
+        handle.close()
+    }
 
     companion object {
         /**

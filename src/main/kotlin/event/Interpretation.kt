@@ -24,8 +24,16 @@ private class AsDtype(
 
     override val cacheKey: String get() = "AsDtype($dtype,$itemsPerEntry)"
 
-    override fun basketArray(basket: BasketData): Column =
-        readFlat(basket.data, 0, basket.dataLength, dtype)
+    override fun basketArray(basket: BasketData): Column {
+        val perEntry = itemsPerEntry.coerceAtLeast(1)
+        // Only whole entries: a truncated tail must not produce a partial entry.
+        val entries = basket.dataLength / (dtype.byteSize * perEntry)
+        val flat = readFlat(basket.data, 0, entries * perEntry * dtype.byteSize, dtype)
+        if (perEntry == 1) return flat
+        // Fixed-size array leaf (e.g. "fPos[3]/F"): one entry = perEntry values. Regular offsets
+        // make entry indexing and slicing work per entry, not per element.
+        return Column.Jagged(IntArray(entries + 1) { it * perEntry }, flat)
+    }
 
     companion object {
         fun readFlat(src: ByteArray, offset: Int, length: Int, dtype: Dtype): Column {

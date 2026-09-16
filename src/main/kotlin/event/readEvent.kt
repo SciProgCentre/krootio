@@ -4,7 +4,7 @@ import monkey1.models.TStreamerElement
 import monkey1.models.TStreamerInfo
 import monkey1.parsers.ObjectStream
 import monkey1.utils.Cursor
-import monkey1.utils.IdentityCache
+import monkey1.utils.LruCache
 import monkey1.utils.branchesByName
 import monkey1.utils.putAny
 import monkey1.utils.treeContext
@@ -32,7 +32,7 @@ private fun baseScalarSize(fType: Int): Int = when (fType) {
     else -> 0
 }
 
-private data class FieldType(val fType: Int, val fArrayLength: Int, val fTypeName: String)
+internal data class FieldType(val fType: Int, val fArrayLength: Int, val fTypeName: String)
 
 private fun TStreamerElement.asFieldType() = FieldType(fType, fArrayLength, fTypeName)
 
@@ -41,13 +41,6 @@ private val TOBJECT_FIELDS = mapOf(
     "fBits" to FieldType(fType = 13, fArrayLength = 1, fTypeName = "UInt_t"),
 )
 
-/**
- * Looks for [name] among [className]'s own fields; if not found there, walks up its base
- * classes (elements with elementClass == "TStreamerBase") and searches those too — ROOT
- * streamer info only lists a class's own members, inherited fields live in the base class's
- * own TStreamerInfo entry. TOBJECT_FIELDS remains the fallback for TObject specifically,
- * since TObject itself usually has no TStreamerInfo entry in the file to walk into.
- */
 private fun findField(
     streamers: Map<String, TStreamerInfo>,
     className: String,
@@ -89,19 +82,46 @@ private fun resolveFieldType(
     error("empty field path for $ownerClass")
 }
 
-private val resolvedFieldTypeCache = IdentityCache<Map<String, TStreamerInfo>, MutableMap<String, FieldType>>()
+class ReadCaches internal constructor() {
+
+    /** "Owner#field.path" -> resolved type. Small: bounded by the number of distinct split fields. */
+    internal val fieldTypes = HashMap<String, FieldType>()
+
+    /** Branch -> (recursive flag -> branches by name). */
+    internal val branchNames = java.util.IdentityHashMap<BranchView, MutableMap<Boolean, Map<String, BranchView>>>()
+
+    /** Counter branch -> last few baskets' prefix sums of element counts. */
+    internal val countPrefix = java.util.IdentityHashMap<BranchView, LruCache<Int, LongArray>>()
+
+    /** Container branch -> last few baskets' decoded entries. The big one, hence the LRU. */
+    internal val containerBaskets = java.util.IdentityHashMap<BranchView, LruCache<Int, List<List<Any?>>>>()
+
+    /** Number of decoded baskets currently held for [branch] (for tests and diagnostics). */
+    fun cachedContainerBaskets(branch: BranchView): Int = containerBaskets[branch]?.size ?: 0
+
+    fun clear() {
+        fieldTypes.clear()
+        branchNames.clear()
+        countPrefix.clear()
+        containerBaskets.clear()
+    }
+
+    companion object {
+        /** Sequential reading only ever needs the current basket and, at a boundary, the previous one. */
+        const val CONTAINER_BASKETS_PER_BRANCH = 2
+        const val COUNT_PREFIX_BASKETS_PER_BRANCH = 4
+    }
+}
 
 private fun resolveFieldTypeCached(
+    caches: ReadCaches?,
     streamers: Map<String, TStreamerInfo>,
     ownerClass: String,
     segments: List<String>,
 ): FieldType {
+    if (caches == null) return resolveFieldType(streamers, ownerClass, segments)
     val key = "$ownerClass#${segments.joinToString(".")}"
-    val perTree = resolvedFieldTypeCache.getOrPut(streamers) { mutableMapOf() }
-    perTree[key]?.let { return it }
-    val resolved = resolveFieldType(streamers, ownerClass, segments)
-    perTree[key] = resolved
-    return resolved
+    return caches.fieldTypes.getOrPut(key) { resolveFieldType(streamers, ownerClass, segments) }
 }
 
 private fun elementScalarSize(el: FieldType): Int {
@@ -248,20 +268,23 @@ private fun readObjectEntry(
     return result
 }
 
-private val countPrefixCache = IdentityCache<BranchView, MutableMap<Int, LongArray>>()
-
 private fun countPrefixSums(
     countBranch: BranchView,
     countBasketIndex: Int,
     countBasket: BasketData,
     countLeaf: TLeaf,
-): LongArray =
-    countPrefixCache.getOrPut(countBranch) { mutableMapOf() }.getOrPut(countBasketIndex) {
+): LongArray {
+    fun compute(): LongArray {
         val counts = decodeFlat(countBasket.data.copyOfRange(0, countBasket.dataLength), countLeaf)
         val prefix = LongArray(counts.size + 1)
         for (i in counts.indices) prefix[i + 1] = prefix[i] + (counts[i] as Number).toLong()
-        prefix
+        return prefix
     }
+    val caches = countBranch.context?.caches ?: return compute()
+    return caches.countPrefix
+        .getOrPut(countBranch) { LruCache(ReadCaches.COUNT_PREFIX_BASKETS_PER_BRANCH) }
+        .getOrPut(countBasketIndex, ::compute)
+}
 
 private fun readCountedValues(
     dataBranch: BranchView,
@@ -312,7 +335,6 @@ private fun readCountedValues(
     return decodeFlatByElement(basket.data.copyOfRange(fromByte, toByte), element)
 }
 
-private val containerBasketCache = IdentityCache<BranchView, MutableMap<Int, List<List<Any?>>>>()
 
 private fun decodedContainerBasketEntries(
     dataBranch: BranchView,
@@ -321,16 +343,21 @@ private fun decodedContainerBasketEntries(
     fTypeName: String,
     streamers: Map<String, TStreamerInfo>,
     counts: List<Any>,
-): List<List<Any?>> =
-    containerBasketCache.getOrPut(dataBranch) { mutableMapOf() }.getOrPut(basketIndex) {
+): List<List<Any?>> {
+    fun decode(): List<List<Any?>> {
         val cursor = Cursor(basket.data)
         val tagOffset = basket.keylen
-        counts.map { c ->
+        return counts.map { c ->
             val n = (c as Number).toLong().toInt()
             if (isStlInClones(fTypeName)) decodeStlBlockInClones(cursor, fTypeName, n, streamers, tagOffset)
             else List(n) { decodeContainerField(cursor, fTypeName, streamers, tagOffset) }
         }
     }
+    val caches = dataBranch.context?.caches ?: return decode()
+    return caches.containerBaskets
+        .getOrPut(dataBranch) { LruCache(ReadCaches.CONTAINER_BASKETS_PER_BRANCH) }
+        .getOrPut(basketIndex, ::decode)
+}
 
 private fun cloneCount(cb: BranchView, entry: Long, read: (Long, Int) -> ByteArray): Int {
     val countBasketIndex = basketIndexFor(cb, entry)
@@ -471,7 +498,7 @@ private fun assembleSplitCollection(
 
             val ownerClass = branch.clonesElementClassName
                 ?: error("no objectClass for ${branch.name}")
-            val element = resolveFieldTypeCached(streamers, ownerClass, path)
+            val element = resolveFieldTypeCached(tree.context?.caches, streamers, ownerClass, path)
 
             val baseType = if (element.fType in 20..39) element.fType - 20 else element.fType
             val isContainer = baseScalarSize(baseType) == 0

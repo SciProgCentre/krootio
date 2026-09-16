@@ -2,6 +2,7 @@ package monkey1.event
 
 import monkey1.models.TKey
 import monkey1.parsers.readTKey
+import monkey1.utils.TreeReadContext
 import monkey1.utils.putAny
 import monkey1.utils.unzipRoot
 import space.kscience.dataforge.meta.Meta
@@ -93,7 +94,10 @@ private fun leafFrom(node: Map<String, Any?>): TLeaf {
     )
 }
 
-class BranchView(val members: Map<String, Any?>) {
+class BranchView(
+    val members: Map<String, Any?>,
+    val context: TreeReadContext? = null,
+) {
 
     val name: String get() = members["fName"] as? String ?: "?"
 
@@ -137,7 +141,7 @@ class BranchView(val members: Map<String, Any?>) {
         (members["fBranches"] as? List<*>)
             ?.filterIsInstance<Map<String, Any?>>()
             ?.filter { it.isNotEmpty() }
-            ?.map { BranchView(it) } ?: emptyList()
+            ?.map { BranchView(it, context) } ?: emptyList()
     }
 
     val interpretation: Interpretation by lazy {
