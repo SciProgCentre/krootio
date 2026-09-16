@@ -9,7 +9,6 @@ class Cursor(
     var pointer: Int = 0
 ) {
 
-    /** Throws with pointer/size context instead of letting a raw array access fail silently. */
     private fun requireBytes(n: Int) {
         if (pointer < 0 || pointer + n > data.size) {
             throw IndexOutOfBoundsException(
@@ -79,7 +78,8 @@ class Cursor(
         val start = pointer
         while (pointer < data.size && data[pointer] != 0.toByte()) pointer++
         val s = String(data, start, pointer - start, Charsets.ISO_8859_1)
-        pointer++
+        // Skip the terminator only if it is actually there; an unterminated string ends at the buffer end.
+        if (pointer < data.size) pointer++
         return s
     }
 }
