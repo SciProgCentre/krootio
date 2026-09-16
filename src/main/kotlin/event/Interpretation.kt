@@ -104,6 +104,23 @@ fun interpretationOf(leaf: TLeaf, entryOffsetLen: Int): Interpretation {
         "TLeafL" -> Dtype.INT64
         "TLeafF" -> Dtype.FLOAT32
         "TLeafD" -> Dtype.FLOAT64
+        // Data member of a split object: the type comes from the streamer type code.
+        "TLeafElement" -> {
+            val t = leaf.fType ?: error("the leaf ${leaf.name} (TLeafElement) has no fType")
+            when (if (t in 20..39) t - 20 else t) {
+                1, 10 -> Dtype.INT8
+                11 -> Dtype.UINT8
+                18 -> Dtype.BOOL
+                2 -> Dtype.INT16
+                12 -> Dtype.UINT16
+                3, 6 -> Dtype.INT32
+                13, 15 -> Dtype.UINT32
+                4, 14, 16, 17 -> Dtype.INT64
+                5, 9 -> Dtype.FLOAT32        // Double32_t without range is stored as float
+                8 -> Dtype.FLOAT64
+                else -> error("the leaf ${leaf.name} (TLeafElement, fType=$t) is not a basic type")
+            }
+        }
         else -> error("the leaf ${leaf.className} unresolved")
     }
 

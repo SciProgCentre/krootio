@@ -189,7 +189,11 @@ class ObjectStream(
         try {
             if (version.version > 2) readTObject(LinkedHashMap())
             if (version.version > 1) cursor.readTString()
-            val size = cursor.i32()
+            var size = cursor.i32()
+            if (size < 0) size = -size
+            // TObjArray::Streamer writes fLowerBound right after the element count. Without reading it
+            // the 4 zero bytes were taken for a null first element and the last element was lost.
+            cursor.i32()
             repeat(size) { out.add(readObjectAny()) }
         } catch (e: Exception) {
 
@@ -275,10 +279,40 @@ class ObjectStream(
         out["fNevBufSize"] = cursor.i32() // Number of Events Buffer Size
         out["fNewBuf"] = cursor.i32() // Number of Events Buffer
         out["fLast"] = cursor.i32()
-        out["fHeaderOnly"] = cursor.u8()
-
+        val flag = cursor.u8()
+        out["fHeaderOnly"] = flag
         out["@partial"] = true
 
+        // A basket embedded in a TBranch (its unflushed tail, in fBaskets) carries its payload after the
+        // header, as in TBasket::Streamer: [entry offsets] [displacements] [fLast bytes of buffer].
+        // The buffer starts with fKeylen bytes of key header, entry offsets include fKeylen.
+        if (flag == 0) return out
+        if (flag >= 80) {
+            out["@error"] = "TBasket flag=$flag: generated entry offsets are not supported"
+            return out
+        }
+        val keylen = out["fKeylen"] as Int
+        val nevBuf = out["fNewBuf"] as Int
+        val last = out["fLast"] as Int
+        if (flag % 10 != 2 && nevBuf > 0) {
+            val n = cursor.i32()
+            require(n in 0..(data.size - cursor.pointer) / 4) { "TBasket: entry offsets count $n at pointer ${cursor.pointer}" }
+            out["@entryOffsets"] = IntArray(n) { cursor.i32() }
+        }
+        if (flag > 40) {
+            val n = cursor.i32()
+            require(n in 0..(data.size - cursor.pointer) / 4) { "TBasket: displacement count $n at pointer ${cursor.pointer}" }
+            cursor.skip(n * 4)
+        }
+        if (flag == 1 || flag > 10) {
+            val size = if ((out["@basketVersion"] as Int) > 1) last else out["fBufferSize"] as Int
+            require(last in keylen..size && size <= data.size - cursor.pointer) {
+                "TBasket: buffer of $size byte(s) (fLast=$last, fKeylen=$keylen) at pointer ${cursor.pointer}, data.size=${data.size}"
+            }
+            out["@buffer"] = data.copyOfRange(cursor.pointer + keylen, cursor.pointer + last)
+            cursor.pointer += size
+            out.remove("@partial")
+        }
         return out
 
     }
@@ -325,15 +359,6 @@ class ObjectStream(
         return key to value
     }
 
-    /**
-     * Reads a single scalar element of a std::map key or value by its C++/ROOT type name,
-     * since TStreamerElement only carries one fCtype (for the container's own element type)
-     * and gives us no separate machine-readable code for the key type and the value type
-     * of an associative container - only the raw "map<K,V>" text of fTypeName.
-     * Recognizes primitive C++ types and ROOT's Int_t/Float_t/... typedefs; anything else
-     * is treated as a nested object (readClass) or, if written as a pointer, routed through
-     * the same tagged-pointer reader used for TObject*-style fields (readObjectAny).
-     */
     private fun readSTLScalar(rawType: String): Any? {
         val isPointer = rawType.trimEnd().endsWith("*")
         val t = rawType.trim().removeSuffix("*").trim()
@@ -373,14 +398,6 @@ class ObjectStream(
         }
     }
 
-    /**
-     * Читает std::vector<T> в memberwise (колоночном) формате: сначала значения первого
-     * поля T для ВСЕХ элементов подряд, потом второго и т.д. — а не объект за объектом.
-     * Поддержаны только классы с исключительно примитивными полями (как FairLink): для
-     * составных полей (вложенные объекты/массивы/контейнеры) невозможно надёжно расставить
-     * смещения без образца реального файла, поэтому такие классы аккуратно помечаются как
-     * неподдержанные, не трогая курсор мимо конца объявленных данных.
-     */
     private fun readMemberwiseVector(className: String): Any {
         val info = streamers[className] ?: return mapOf("@memberwise" to true, "@unresolved" to className)
 
@@ -417,13 +434,6 @@ class ObjectStream(
      * by dynamically matching its element metadata to a supported reading strategy */
     private fun readSTL(element: TStreamerElement): Any? {
 
-        // Peek 4 bytes without consuming them: only a genuine byte-count header
-        // (kByteCountMask set, and not the "new class" tag) justifies eating a
-        // version() here. Confirmed by raw-byte dumps: for this element kind
-        // (fType=500, row-wise/non-memberwise STL), the stream has no version
-        // header at all — it starts directly with the Int32 nobjects count.
-        // Calling version() unconditionally in that case ate the first 2 bytes
-        // of nobjects as a fake "versionNumber=0", desyncing every read after it.
         val peekStart = cursor.pointer
         val peekHeader = cursor.u32L()
         cursor.pointer = peekStart
@@ -447,11 +457,6 @@ class ObjectStream(
                 val elementsAreObjects = ctype == DataTypes.kObject || ctype == DataTypes.kAny ||
                         ctype == DataTypes.kObjectp || ctype == DataTypes.kAnyp
                 return if (elementsAreObjects) {
-                    // Member-wise STL collections of objects carry a separate version header
-                    // for the element class right before the element count (ROOT's
-                    // ReadVersionForMemberWise, called before reading nobjects). It must be
-                    // consumed here, or readMemberwiseVector's first read (the count) lands
-                    // on these header bytes instead and the cursor drifts again.
                     version()
                     readMemberwiseVector(stlElementType(element.fTypeName))
                 } else {
@@ -459,14 +464,6 @@ class ObjectStream(
                 }
             }
 
-            // std::map / std::multimap in row-wise (non-memberwise) layout carry no column
-            // split at all: Int32 nobjects, then nobjects times "one key, one value" back to
-            // back - i.e. a flattened vector<pair<K,V>>, not a column of keys followed by a
-            // column of values. Confirmed against ROOT's associative-container write path and
-            // by uproot5's own non-memberwise AsMap fix (uproot5 PR #746), whose author sums
-            // it up as: "(4 bytes) length of map; deserialize one key; deserialize one value;
-            // goto 2, until end of map." TStreamerElement has no separate type code for the
-            // key vs. the value, so both are resolved from the "map<Key,Value>" text in fTypeName.
             if (element.fSTLtype == ESTLTypes.kMap || element.fSTLtype == ESTLTypes.kMultiMap) {
                 val (keyType, valueType) = stlPairTypes(element.fTypeName)
                 val size = cursor.i32()
@@ -482,12 +479,6 @@ class ObjectStream(
                 }
                 return pairs
             }
-
-            // std::set / std::multiset have no key/value split to begin with, and in row-wise
-            // mode ROOT streams them exactly like std::vector<T>: Int32 nobjects followed by
-            // nobjects elements of the container's single element type. So there is nothing
-            // map-specific to special-case here - falling through lets the generic fCtype
-            // switch below (the same one vector uses) read them correctly.
 
             val ctype = element.fCtype
             val elementClass = stlElementType(element.fTypeName)
@@ -527,16 +518,6 @@ class ObjectStream(
         return out
     }
 
-    /**
-     * Reads an STL data member (e.g. vector<BmnLink>) of a split TClonesArray for ONE entry.
-     * ROOT (TStreamerInfo::ReadBuffer, case kSTL over narr clones) writes ONE bytecount+version
-     * header for the whole entry, followed by [n] containers back to back:
-     *  - memberwise:  Version_t of the value class (+UInt checksum if it is 0), then for each
-     *                 of the n containers: Int nobjects + memberwise columns;
-     *  - row-wise:    for each of the n containers: Int nobjects + nobjects elements.
-     * Reading it element-by-element (one header per clone) is what swallowed the whole block
-     * into the first clone and left all others without the field.
-     */
     fun readSTLInClones(fTypeName: String, n: Int): List<Any?> {
         val v = version()
         val open = fTypeName.indexOf('<')
@@ -579,15 +560,6 @@ class ObjectStream(
 
     /** === Pointers === */
 
-    /** Deserializes a ROOT object or shared pointer */
-    /**
-     * Reads one top-level entry of an unsplit object branch.
-     * Such entries may be written either as a bare object (bytecount + version)
-     * or as a pointer (bytecount + class tag 0xFFFFFFFF + "ClassName\0", or a
-     * 0x8000xxxx back-reference to a class tag written earlier in the same basket).
-     * The cursor must be positioned at the entry start; [tagOffset] must be the basket's fKeylen
-     * and [data] must be the whole basket so back-references can be resolved.
-     */
     fun readEntryObject(className: String): Any? {
         val start = cursor.pointer
         val h = cursor.peekU32()

@@ -1,4 +1,6 @@
-package monkey1.models
+package monkey1.utils
+
+import monkey1.models.TKey
 
 // Flattens the nested directory/object structure of a ROOT file into a flat list,
 // so it can be correctly written into Meta.

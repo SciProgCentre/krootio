@@ -11,7 +11,7 @@ fun main() {
     val tree = kRootFile.getTree("bmndata;15")
 
     val branchnames = listOf(
-        "PrimaryVertex",
+        "PrimaryVertex.",
         "BmnGlobalTrack",
         "StsVector",
         "StsHit",

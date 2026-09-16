@@ -2,6 +2,7 @@ package monkey1.models
 
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaRepr
+import space.kscience.dataforge.meta.put
 
 class TStreamerElement(
     val elementClass: String,

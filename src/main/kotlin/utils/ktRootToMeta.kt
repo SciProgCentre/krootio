@@ -1,8 +1,8 @@
 package monkey1.utils
 
 import monkey1.models.KtRootFile
-import monkey1.models.collectObjectTree
 import space.kscience.dataforge.meta.Meta
+import space.kscience.dataforge.meta.put
 
 fun ktRootToMeta(ktRootFile: KtRootFile): Meta {
     return Meta {

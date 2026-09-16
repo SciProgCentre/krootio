@@ -4,6 +4,7 @@ import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaRepr
 import space.kscience.dataforge.meta.MutableMeta
 import space.kscience.dataforge.meta.Value
+import space.kscience.dataforge.meta.put
 
 fun safeName(raw: String): String =
     raw.map { if (it.isLetterOrDigit() || it == '_') it else '_' }

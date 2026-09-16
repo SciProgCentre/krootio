@@ -1,8 +1,8 @@
 package monkey1.event
 
 import monkey1.models.TKey
-import monkey1.parsers.readTKey
 import monkey1.utils.TreeReadContext
+import monkey1.parsers.readTKey
 import monkey1.utils.putAny
 import monkey1.utils.unzipRoot
 import space.kscience.dataforge.meta.Meta
@@ -38,12 +38,12 @@ private class BasketHeader(
 private fun readBasketHeader(record: ByteArray): BasketHeader {
     val buf = ByteBuffer.wrap(record).order(ByteOrder.BIG_ENDIAN)
     val key = readTKey(buf)
-    buf.short                     // версия TBasket
+    buf.short                     // TBasket version
     buf.int                       // fBufferSize
     val fNevBufSize = buf.int
     val fNevBuf = buf.int
     val fLast = buf.int
-    buf.get()                     // флаг
+    buf.get()
     return BasketHeader(key, fNevBufSize, fNevBuf, fLast, buf.position())
 }
 
@@ -80,6 +80,19 @@ data class TLeaf(
     val leafCountName: String?,
 )
 
+private fun embeddedBasketFrom(m: Map<String, Any?>): BasketData? {
+    val buffer = m["@buffer"] as? ByteArray ?: return null
+    val keylen = (m["fKeylen"] as? Number)?.toInt() ?: return null
+    val nevBuf = (m["fNewBuf"] as? Number)?.toInt() ?: return null
+    if (nevBuf <= 0) return null
+    val raw = m["@entryOffsets"] as? IntArray
+    val offsets = raw?.let { r ->
+        require(r.size >= nevBuf) { "embedded basket: ${r.size} entry offsets for $nevBuf entries" }
+        IntArray(nevBuf + 1) { i -> if (i < nevBuf) r[i] - keylen else buffer.size }
+    }
+    return BasketData(nevBuf, buffer, buffer.size, offsets, keylen)
+}
+
 @Suppress("UNCHECKED_CAST")
 private fun leafFrom(node: Map<String, Any?>): TLeaf {
     val leafCount = node["fLeafCount"] as? Map<String, Any?>
@@ -94,6 +107,10 @@ private fun leafFrom(node: Map<String, Any?>): TLeaf {
     )
 }
 
+/**
+ * @param context read context of the file this branch came from; `null` for views built by hand.
+ *   Sub-branches inherit it, so every branch reachable from a tree shares the file's caches.
+ */
 class BranchView(
     val members: Map<String, Any?>,
     val context: TreeReadContext? = null,
@@ -111,7 +128,21 @@ class BranchView(
 
     val entryOffsets: LongArray by lazy { longs("fBasketEntry") }
 
+    /** Baskets written to disk (fWriteBasket). The unflushed tail, if any, is [embeddedBasket]. */
     val numBaskets: Int get() = (members["fWriteBasket"] as? Number)?.toInt() ?: 0
+
+    /**
+     * The last basket stored inside the TBranch object itself (fBaskets) instead of on disk.
+     * It holds entries [basketEntryStart(numBaskets), numEntries) and has index [numBaskets].
+     */
+    val embeddedBasket: BasketData? by lazy {
+        (members["fBaskets"] as? List<*>)
+            ?.filterIsInstance<Map<String, Any?>>()
+            ?.firstNotNullOfOrNull { embeddedBasketFrom(it) }
+    }
+
+    /** Disk baskets plus the embedded one. Index [numBaskets] is the embedded basket. */
+    val totalBaskets: Int get() = numBaskets + if (embeddedBasket != null) 1 else 0
     val numEntries: Long get() = (members["fEntries"] as? Number)?.toLong() ?: 0L
     val entryOffsetLen: Int get() = (members["fEntryOffsetLen"] as? Number)?.toInt() ?: 0
 
@@ -152,12 +183,23 @@ class BranchView(
     }
 
     fun basketEntryStart(i: Int): Long = entryOffsets.getOrElse(i) { 0L }
-    fun basketEntryStop(i: Int): Long = entryOffsets.getOrElse(i + 1) { numEntries }
+    fun basketEntryStop(i: Int): Long =
+        if (i >= numBaskets) numEntries else entryOffsets.getOrElse(i + 1) { numEntries }
+
+    /** Loads basket [i]: from disk for i < [numBaskets], the embedded one for i == [numBaskets]. */
+    fun loadBasket(i: Int, read: (Long, Int) -> ByteArray): BasketData? {
+        if (i == numBaskets) return embeddedBasket
+        if (i !in 0 until numBaskets) return null
+        val seek = basketSeek.getOrNull(i) ?: return null
+        val nbytes = basketBytes.getOrNull(i)?.toInt() ?: return null
+        if (seek <= 0L || nbytes <= 0) return null
+        return readBasket(read(seek, nbytes))
+    }
 
     fun basketsForRange(entryStart: Long, entryStop: Long): IntRange {
         var first = 0
         var last = -1
-        for (i in 0 until numBaskets) {
+        for (i in 0 until totalBaskets) {
             val from = basketEntryStart(i)
             val to = basketEntryStop(i)
             if (to <= entryStart) { first = i + 1; continue }
@@ -190,19 +232,13 @@ fun readBranchColumn(
 
     val interp = branch.interpretation
 
-    val records = range.mapNotNull { i ->
-        val seek = branch.basketSeek.getOrNull(i) ?: return@mapNotNull null
-        val nbytes = branch.basketBytes.getOrNull(i)?.toInt() ?: return@mapNotNull null
-        if (seek <= 0L || nbytes <= 0) null else i to source.read(seek, nbytes)
-    }
+    val read: (Long, Int) -> ByteArray = { offset, length -> source.read(offset, length) }
 
     val columns: List<Column> = if (executor == null) {
-        records.map { (_, rec) -> interp.basketArray(readBasket(rec)) }
+        range.mapNotNull { i -> branch.loadBasket(i, read)?.let(interp::basketArray) }
     } else {
-        val tasks = records.map { (_, rec) ->
-            Callable { interp.basketArray(readBasket(rec)) }
-        }
-        executor.invokeAll(tasks).map { it.get() }
+        val tasks = range.map { i -> Callable { branch.loadBasket(i, read)?.let(interp::basketArray) } }
+        executor.invokeAll(tasks).mapNotNull { it.get() }
     }
 
     val combined = Column.concat(columns)

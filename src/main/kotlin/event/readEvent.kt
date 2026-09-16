@@ -9,19 +9,71 @@ import monkey1.utils.branchesByName
 import monkey1.utils.putAny
 import monkey1.utils.treeContext
 import space.kscience.dataforge.meta.Meta
+import space.kscience.dataforge.meta.put
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-private fun countBranchFor(tree: BranchView, subBranch: BranchView): BranchView? {
-    val countName = subBranch.leaf?.leafCountName ?: return null
-    return branchesByName(tree)[countName]
+private fun isBasicStreamerType(t: Int?): Boolean {
+    if (t == null) return false
+    val base = if (t in 20..39) t - 20 else t
+    return base in 1..19 && base != 7
+}
+
+/** TBranchElement index of its streamer element in the owner class; -1 for top-level branches. */
+private val BranchView.elementId: Int get() = (members["fID"] as? Number)?.toInt() ?: -1
+
+/** An unsplit object stored whole in a top-level branch (as opposed to a data member of a split object). */
+private val BranchView.isWholeObject: Boolean
+    get() = objectClassName != null && splitLevel == 0 && elementId < 0
+
+private fun decodeCounts(basket: BasketData, leaf: TLeaf): List<Any> {
+    if (leaf.className == "TLeafElement" && !isBasicStreamerType(leaf.fType)) {
+        val b = ByteBuffer.wrap(basket.data, 0, basket.dataLength).order(ByteOrder.BIG_ENDIAN)
+        return List(basket.dataLength / 4) { b.int }
+    }
+    return decodeFlat(basket.data.copyOfRange(0, basket.dataLength), leaf)
+}
+
+private fun memberTypeName(branch: BranchView, streamers: Map<String, TStreamerInfo>): String? {
+    val t = branch.leaf?.takeIf { it.className == "TLeafElement" }?.fType ?: return null
+    if (branch.elementId < 0 || isBasicStreamerType(t)) return null
+    return when (t) {
+        65 -> "TString"
+        66 -> "TObject"
+        67 -> "TNamed"
+        else -> {
+            val owner = branch.objectClassName ?: return null
+            streamers[owner]?.fElements?.getOrNull(branch.elementId)?.fTypeName?.trimEnd('*')?.trim()
+        }
+    }
+}
+
+private fun countBranchFor(tree: BranchView, subBranch: BranchView, parent: BranchView? = null): BranchView? {
+    val countName = subBranch.leaf?.leafCountName
+    if (countName != null) {
+        val byName = branchesByName(tree)
+        byName[countName]?.let { return it }
+        byName.values.firstOrNull { b -> b.leaves.any { it.name == countName } }?.let { return it }
+    }
+    return parent?.takeIf { it.leaf != null }
 }
 
 private fun basketIndexFor(branch: BranchView, entry: Long): Int {
-    for (i in 0 until branch.numBaskets) {
+    for (i in 0 until branch.totalBaskets) {
         if (entry >= branch.basketEntryStart(i) && entry < branch.basketEntryStop(i)) return i
     }
     return -1
+}
+
+/** Error for an entry no written basket covers; says how far the written baskets actually reach. */
+private fun noBasketFor(branch: BranchView, entry: Long): Nothing {
+    val n = branch.totalBaskets
+    val covered = if (n > 0) branch.basketEntryStop(n - 1) else 0L
+    error(
+        "there are no basket for $entry in ${branch.name}: ${branch.numBaskets} disk basket(s)" +
+                (if (branch.embeddedBasket != null) " + embedded" else "") +
+                " cover entries [0, $covered) of ${branch.numEntries}"
+    )
 }
 
 private fun baseScalarSize(fType: Int): Int = when (fType) {
@@ -230,11 +282,7 @@ private fun readObjectEntry(
 ): Any? {
     val basketIndex = basketIndexFor(branch, entry)
     if (basketIndex < 0) return null
-    val seek = branch.basketSeek.getOrNull(basketIndex) ?: return null
-    val nbytes = branch.basketBytes.getOrNull(basketIndex)?.toInt() ?: return null
-    if (seek <= 0L || nbytes <= 0) return null
-
-    val basket = readBasket(read(seek, nbytes))
+    val basket = branch.loadBasket(basketIndex, read) ?: return null
     val local = (entry - branch.basketEntryStart(basketIndex)).toInt()
     if (local < 0) return null
 
@@ -275,7 +323,7 @@ private fun countPrefixSums(
     countLeaf: TLeaf,
 ): LongArray {
     fun compute(): LongArray {
-        val counts = decodeFlat(countBasket.data.copyOfRange(0, countBasket.dataLength), countLeaf)
+        val counts = decodeCounts(countBasket, countLeaf)
         val prefix = LongArray(counts.size + 1)
         for (i in counts.indices) prefix[i + 1] = prefix[i] + (counts[i] as Number).toLong()
         return prefix
@@ -294,10 +342,8 @@ private fun readCountedValues(
     read: (Long, Int) -> ByteArray,
 ): List<Any> {
     val basketIndex = basketIndexFor(dataBranch, entry)
-    if (basketIndex < 0) error("there are no basket for $entry")
-    val seek = dataBranch.basketSeek.getOrNull(basketIndex) ?: error("there are no fBasketSeek[$basketIndex]")
-    val nbytes = dataBranch.basketBytes.getOrNull(basketIndex)?.toInt() ?: error("there are no fBasketBytes[$basketIndex]")
-    val basket = readBasket(read(seek, nbytes))
+    if (basketIndex < 0) noBasketFor(dataBranch, entry)
+    val basket = dataBranch.loadBasket(basketIndex, read) ?: error("cannot load basket $basketIndex of ${dataBranch.name}")
     val local = (entry - dataBranch.basketEntryStart(basketIndex)).toInt()
     if (local < 0) error("local=$local < 0")
 
@@ -315,9 +361,7 @@ private fun readCountedValues(
         check(cb.basketEntryStart(countBasketIndex) == dataBranch.basketEntryStart(basketIndex)) {
             "counter branch and data branch are split into baskets differently"
         }
-        val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("counter branch has no fBasketSeek")
-        val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("counter branch has no fBasketBytes")
-        val countBasket = readBasket(read(countSeek, countNbytes))
+        val countBasket = cb.loadBasket(countBasketIndex, read) ?: error("cannot load basket $countBasketIndex of counter ${cb.name}")
         val countLeaf = cb.leaf ?: error("counter branch has no leaf")
 
         val prefix = countPrefixSums(cb, countBasketIndex, countBasket, countLeaf)
@@ -362,9 +406,7 @@ private fun decodedContainerBasketEntries(
 private fun cloneCount(cb: BranchView, entry: Long, read: (Long, Int) -> ByteArray): Int {
     val countBasketIndex = basketIndexFor(cb, entry)
     if (countBasketIndex < 0) error("no counter branch basket for entry $entry")
-    val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("counter branch has no fBasketSeek")
-    val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("counter branch has no fBasketBytes")
-    val countBasket = readBasket(read(countSeek, countNbytes))
+    val countBasket = cb.loadBasket(countBasketIndex, read) ?: error("cannot load basket $countBasketIndex of counter ${cb.name}")
     val countLeaf = cb.leaf ?: error("counter branch has no leaf")
     val prefix = countPrefixSums(cb, countBasketIndex, countBasket, countLeaf)
     val local = (entry - cb.basketEntryStart(countBasketIndex)).toInt()
@@ -382,10 +424,8 @@ private fun readCountedContainerValues(
     knownCount: Int? = null,
 ): List<Any?> {
     val basketIndex = basketIndexFor(dataBranch, entry)
-    if (basketIndex < 0) error("there are no basket for $entry")
-    val seek = dataBranch.basketSeek.getOrNull(basketIndex) ?: error("there are no fBasketSeek[$basketIndex]")
-    val nbytes = dataBranch.basketBytes.getOrNull(basketIndex)?.toInt() ?: error("there are no fBasketBytes[$basketIndex]")
-    val basket = readBasket(read(seek, nbytes))
+    if (basketIndex < 0) noBasketFor(dataBranch, entry)
+    val basket = dataBranch.loadBasket(basketIndex, read) ?: error("cannot load basket $basketIndex of ${dataBranch.name}")
     val local = (entry - dataBranch.basketEntryStart(basketIndex)).toInt()
     if (local < 0) error("local=$local < 0")
 
@@ -419,11 +459,9 @@ private fun readCountedContainerValues(
     check(cb.basketEntryStart(countBasketIndex) == dataBranch.basketEntryStart(basketIndex)) {
         "counter branch and data branch are split into baskets differently"
     }
-    val countSeek = cb.basketSeek.getOrNull(countBasketIndex) ?: error("counter branch has no fBasketSeek")
-    val countNbytes = cb.basketBytes.getOrNull(countBasketIndex)?.toInt() ?: error("counter branch has no fBasketBytes")
-    val countBasket = readBasket(read(countSeek, countNbytes))
+    val countBasket = cb.loadBasket(countBasketIndex, read) ?: error("cannot load basket $countBasketIndex of counter ${cb.name}")
     val countLeaf = cb.leaf ?: error("counter branch has no leaf")
-    val counts = decodeFlat(countBasket.data.copyOfRange(0, countBasket.dataLength), countLeaf)
+    val counts = decodeCounts(countBasket, countLeaf)
     if (local >= counts.size) error("local=$local >= counts.size=${counts.size}")
 
     val perEntry = decodedContainerBasketEntries(dataBranch, basketIndex, basket, fTypeName, streamers, counts)
@@ -453,7 +491,7 @@ private fun assembleSplit(
 ): Any {
     val out = LinkedHashMap<String, Any?>()
     branch.objectClassName?.let { out["_typename"] = it }
-    val prefix = branch.name + "."
+    val prefix = if (branch.name.endsWith(".")) branch.name else branch.name + "."
     for (sub in subs) {
         val path = relativePath(sub.name, prefix)
         if (path.isEmpty()) continue
@@ -485,7 +523,10 @@ private fun assembleSplitCollection(
         }
     }
 
-    val prefix = branch.name + "."
+    // Number of clones in this entry, once any sub-branch has told us (it may legitimately be 0).
+    var knownClones: Int? = null
+
+    val prefix = if (branch.name.endsWith(".")) branch.name else branch.name + "."
     for (sub in subs) {
         val path = relativePath(sub.name, prefix)
         if (path.isEmpty()) continue
@@ -494,7 +535,7 @@ private fun assembleSplitCollection(
                 problems += "${sub.name}: nested split inside a split collection is not supported"
                 continue
             }
-            val countView = countBranchFor(tree, sub)
+            val countView = countBranchFor(tree, sub, branch)
 
             val ownerClass = branch.clonesElementClassName
                 ?: error("no objectClass for ${branch.name}")
@@ -507,12 +548,13 @@ private fun assembleSplitCollection(
                 val values = try {
                     readCountedContainerValues(
                         sub, countView, entry, element.fTypeName, streamers, read,
-                        knownCount = objects.size.takeIf { it > 0 },
+                        knownCount = knownClones ?: objects.size.takeIf { it > 0 },
                     )
                 } catch (e: Exception) {
                     System.err.println("[assembleSplitCollection] FAIL ${sub.name} type=${element.fTypeName} countView=${countView?.name} : $e")
                     throw e
                 }
+                if (!isStlInClones(element.fTypeName)) knownClones = knownClones ?: values.size
                 ensure(values.size)
                 values.forEachIndexed { i, v -> place(objects[i], path, v) }
             } else {
@@ -520,9 +562,11 @@ private fun assembleSplitCollection(
                 val fLen = element.fArrayLength.coerceAtLeast(1)
                 if (fLen > 1) {
                     val n = values.size / fLen
+                    knownClones = knownClones ?: n
                     ensure(n)
                     for (i in 0 until n) place(objects[i], path, values.subList(i * fLen, (i + 1) * fLen).toList())
                 } else {
+                    knownClones = knownClones ?: values.size
                     ensure(values.size)
                     values.forEachIndexed { i, v -> place(objects[i], path, v) }
                 }
@@ -550,8 +594,14 @@ private fun readEntry(
         else assembleSplit(tree, branch, subs, entry, streamers, read, problems)
     }
 
+    // Data member of a split object that is not a plain number (TString fName, an embedded object...).
+    // Such branches carry fClassName of the OWNER class, so they must not be read as the owner object.
+    memberTypeName(branch, streamers)?.let { typeName ->
+        return readObjectEntry(branch, typeName, entry, streamers, read)
+    }
+
     val cls = branch.objectClassName
-    if (cls != null && branch.splitLevel == 0) {
+    if (cls != null && branch.isWholeObject) {
         return readObjectEntry(branch, cls, entry, streamers, read)
     }
 
@@ -566,10 +616,11 @@ private fun readEntry(
     return null
 }
 
-private fun BranchView.isSimpleLeafBranch(): Boolean =
-    subBranches.isEmpty() &&
-            !(objectClassName != null && splitLevel == 0) &&
-            leaf != null
+private fun BranchView.isSimpleLeafBranch(): Boolean {
+    if (subBranches.isNotEmpty() || isWholeObject) return false
+    val l = leaf ?: return false
+    return l.className != "TLeafElement" || isBasicStreamerType(l.fType)
+}
 
 private fun resolveRange(totalEntries: Long, entryStart: Long, entryStop: Long?): Pair<Long, Long> {
     val start = if (entryStart < 0) (totalEntries + entryStart).coerceIn(0, totalEntries) else entryStart.coerceIn(0, totalEntries)
