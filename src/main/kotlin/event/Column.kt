@@ -35,6 +35,11 @@ sealed class Column {
         override val size get() = maxOf(offsets.size - 1, 0)
     }
 
+    /** One string per entry (TLeafC, "char*"). */
+    class Strings(val v: Array<String>) : Column() {
+        override val size get() = v.size
+    }
+
     operator fun get(i: Int): Any = when (this) {
         is Bools -> v[i]
         is Bytes -> if (unsigned) v[i].toInt() and 0xFF else v[i]
@@ -44,6 +49,7 @@ sealed class Column {
         is Floats -> v[i]
         is Doubles -> v[i]
         is Jagged -> (offsets[i] until offsets[i + 1]).map { content[it] }
+        is Strings -> v[i]
     }
 
     fun toDoubleArray(): DoubleArray = when (this) {
@@ -55,6 +61,7 @@ sealed class Column {
         is Floats -> DoubleArray(v.size) { v[it].toDouble() }
         is Doubles -> v
         is Jagged -> content.toDoubleArray()
+        is Strings -> error("string column cannot be converted to doubles")
     }
 
     override fun toString(): String = "${this::class.simpleName}(size=$size)"
@@ -75,6 +82,7 @@ sealed class Column {
                 is Floats -> Floats(FloatArray(total).also { copyFloats(parts, it) })
                 is Doubles -> Doubles(DoubleArray(total).also { copyDoubles(parts, it) })
                 is Jagged -> concatJagged(parts.map { it as Jagged })
+                is Strings -> Strings(parts.flatMap { (it as Strings).v.asList() }.toTypedArray())
             }
         }
 
@@ -141,6 +149,7 @@ fun Column.slice(from: Int, to: Int): Column {
         is Column.Longs -> Column.Longs(v.copyOfRange(from, to))
         is Column.Floats -> Column.Floats(v.copyOfRange(from, to))
         is Column.Doubles -> Column.Doubles(v.copyOfRange(from, to))
+        is Column.Strings -> Column.Strings(v.copyOfRange(from, to))
         is Column.Jagged -> {
             val start = offsets[from]
             val end = offsets[to]

@@ -1,5 +1,7 @@
 package monkey1.event
 
+import monkey1.models.BasicType
+import monkey1.models.RealPacking
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -95,34 +97,107 @@ private class AsJagged(
     }
 }
 
-fun interpretationOf(leaf: TLeaf, entryOffsetLen: Int): Interpretation {
-    val dtype = when (leaf.className) {
-        "TLeafO" -> Dtype.BOOL
-        "TLeafB" -> if (leaf.unsigned) Dtype.UINT8 else Dtype.INT8
-        "TLeafS" -> if (leaf.unsigned) Dtype.UINT16 else Dtype.INT16
-        "TLeafI" -> if (leaf.unsigned) Dtype.UINT32 else Dtype.INT32
-        "TLeafL" -> Dtype.INT64
-        "TLeafF" -> Dtype.FLOAT32
-        "TLeafD" -> Dtype.FLOAT64
-        // Data member of a split object: the type comes from the streamer type code.
-        "TLeafElement" -> {
-            val t = leaf.fType ?: error("the leaf ${leaf.name} (TLeafElement) has no fType")
-            when (if (t in 20..39) t - 20 else t) {
-                1, 10 -> Dtype.INT8
-                11 -> Dtype.UINT8
-                18 -> Dtype.BOOL
-                2 -> Dtype.INT16
-                12 -> Dtype.UINT16
-                3, 6 -> Dtype.INT32
-                13, 15 -> Dtype.UINT32
-                4, 14, 16, 17 -> Dtype.INT64
-                5, 9 -> Dtype.FLOAT32        // Double32_t without range is stored as float
-                8 -> Dtype.FLOAT64
-                else -> error("the leaf ${leaf.name} (TLeafElement, fType=$t) is not a basic type")
+/**
+ * TLeafC ("char*" / "Str/C"): every entry is 1 byte of length (255 means an Int32 length follows)
+ * and then the bytes themselves. Entry boundaries come from fEntryOffset.
+ */
+private object AsStrings : Interpretation {
+
+    override val cacheKey: String get() = "AsStrings"
+
+    override fun basketArray(basket: BasketData): Column {
+        val offsets = basket.entryOffsets
+            ?: error("TLeafC basket without fEntryOffset")
+        val entries = offsets.size - 1
+        val b = basket.data
+        return Column.Strings(Array(entries) { i ->
+            var p = offsets[i]
+            val end = offsets[i + 1]
+            require(p in 0..end && end <= basket.dataLength) { "incorrect offset of $i: $p..$end" }
+            if (p == end) return@Array ""
+            var n = b[p++].toInt() and 0xFF
+            if (n == 255) {
+                n = ((b[p].toInt() and 0xFF) shl 24) or ((b[p + 1].toInt() and 0xFF) shl 16) or
+                        ((b[p + 2].toInt() and 0xFF) shl 8) or (b[p + 3].toInt() and 0xFF)
+                p += 4
             }
-        }
-        else -> error("the leaf ${leaf.className} unresolved")
+            require(n >= 0 && p + n <= end) { "TLeafC entry $i: length $n does not fit $p..$end" }
+            String(b, p, n, Charsets.ISO_8859_1)
+        })
+    }
+}
+
+/** Basic type stored in [this] leaf, or null (TLeafC, TLeafElement of an object/container...). */
+internal fun TLeaf.basicType(): BasicType? =
+    if (className == "TLeafElement") BasicType.ofStreamerType(fType) else BasicType.ofLeafClass(className, unsigned)
+
+/**
+ * Double32_t / Float16_t leaves: the byte size depends on the packing, values are decoded one by one.
+ * [itemsPerEntry] > 1 is a fixed-size array; [jagged] means entry boundaries come from fEntryOffset.
+ */
+private class AsPackedReal(
+    val type: BasicType,
+    val packing: RealPacking,
+    val itemsPerEntry: Int,
+    val jagged: Boolean,
+    val headerBytes: Int,
+) : Interpretation {
+
+    override val cacheKey: String get() = "AsPackedReal($type,$packing,$itemsPerEntry,$jagged,$headerBytes)"
+
+    private fun column(b: ByteArray, from: Int, count: Int): Column = when (type) {
+        BasicType.FLOAT16 -> Column.Floats(FloatArray(count) { type.decode(b, from + it * type.size(packing), packing) as Float })
+        else -> Column.Doubles(DoubleArray(count) { type.decode(b, from + it * type.size(packing), packing) as Double })
     }
 
-    return if (entryOffsetLen > 0) AsJagged(dtype) else AsDtype(dtype, leaf.fLen)
+    override fun basketArray(basket: BasketData): Column {
+        val size = type.size(packing)
+        if (!jagged) {
+            val perEntry = itemsPerEntry.coerceAtLeast(1)
+            val entries = basket.dataLength / (size * perEntry)
+            val flat = column(basket.data, 0, entries * perEntry)
+            return if (perEntry == 1) flat else Column.Jagged(IntArray(entries + 1) { it * perEntry }, flat)
+        }
+        val offsets = basket.entryOffsets ?: error("basket without fEntryOffset, but interpretation expect dynamic length")
+        val entries = offsets.size - 1
+        val out = IntArray(entries + 1)
+        val values = ArrayList<Any>()
+        for (i in 0 until entries) {
+            val from = offsets[i] + headerBytes
+            val to = offsets[i + 1]
+            require(to >= from && to <= basket.dataLength) { "incorrect offset of $i: $from..$to with length ${basket.dataLength}" }
+            out[i] = values.size
+            values.addAll(type.decodeAll(basket.data, from, (to - from) / size, packing))
+        }
+        out[entries] = values.size
+        val content = when (type) {
+            BasicType.FLOAT16 -> Column.Floats(FloatArray(values.size) { values[it] as Float })
+            else -> Column.Doubles(DoubleArray(values.size) { values[it] as Double })
+        }
+        return Column.Jagged(out, content)
+    }
+}
+
+/**
+ * @param elementTitle title of the streamer element behind a TLeafElement; carries the
+ *   "[xmin,xmax,nbits]" range of Double32_t / Float16_t members. TLeafD32/TLeafF16 use the leaf title.
+ */
+fun interpretationOf(leaf: TLeaf, entryOffsetLen: Int, elementTitle: String? = null): Interpretation {
+    if (leaf.className == "TLeafC") return AsStrings
+
+    val type = leaf.basicType() ?: when (leaf.className) {
+        "TLeafElement" -> error("the leaf ${leaf.name} (TLeafElement, fType=${leaf.fType}) is not a basic type")
+        else -> error("the leaf ${leaf.className} unresolved")
+    }
+    // kOffsetP member ("T* fX; //[fN]"): each entry is a 1-byte "not null" flag, then N values.
+    val offsetP = leaf.className == "TLeafElement" && BasicType.isVariableArray(leaf.fType ?: 0)
+    val headerBytes = if (offsetP) 1 else 0
+    val jagged = offsetP || entryOffsetLen > 0
+
+    if (type.isPackedReal) {
+        val title = if (leaf.className == "TLeafElement") elementTitle else leaf.title
+        return AsPackedReal(type, RealPacking.of(type, title), leaf.fLen, jagged, headerBytes)
+    }
+    val dtype = type.dtype ?: error("no column type for $type")
+    return if (jagged) AsJagged(dtype, headerBytes) else AsDtype(dtype, leaf.fLen)
 }

@@ -7,6 +7,8 @@ package monkey1.parsers
  * readClass is the only function meant to be called from outside this class.
  */
 
+import monkey1.models.BasicType
+import monkey1.models.RealPacking
 import monkey1.models.TStreamerInfo
 import monkey1.models.TStreamerElement
 import monkey1.utils.Cursor
@@ -61,6 +63,10 @@ private object ESTLTypes {
     const val kVector = 1; const val kList = 2; const val kDequeue = 3; const val kMap = 4
     const val kMultiMap = 5; const val kSet = 6; const val kMultiSet = 7; const val kString = 365
 }
+
+private val STL_OBJECT_PREFIXES = listOf(
+    "vector<", "list<", "deque<", "set<", "multiset<", "map<", "multimap<", "unordered_set<", "unordered_map<",
+)
 
 /** ROOT specialized primitive array wrapper classes */
 private val TARRAY_CLASSES = setOf(
@@ -225,10 +231,12 @@ class ObjectStream(
             out["fLowerBound"] = cursor.i32()
 
             if (version.memberWise) {
+                // BypassStreamer (the default): TBufferFile::WriteClones, members column by column.
                 out["@memberwise"] = true
-                out["items"] = emptyList<Any?>()
+                out["items"] = readClonesMemberwise(classVersion, size)
             } else {
-                out["items"] = List(size) { readClass(classVersion) }
+                // TClonesArray::Streamer: a 1-byte "not null" flag precedes every element.
+                out["items"] = List(size) { if (cursor.u8() == 0) null else readClass(classVersion) }
             }
         } catch (e: Exception) {
             out["@error"] = e
@@ -238,10 +246,41 @@ class ObjectStream(
         return out
     }
 
+    /**
+     * Elements of a member-wise streamed TClonesArray: for every streamer element in order,
+     * that member of all [n] objects. Only TObject/TString bases and basic/TString members are supported.
+     */
+    private fun readClonesMemberwise(className: String, n: Int): List<Any?> {
+        val info = streamers[className]
+            ?: error("memberwise TClonesArray of $className: no streamer info")
+        val objs = List(n) { LinkedHashMap<String, Any?>() }
+        for (el in info.fElements) {
+            val t = el.fType
+            when {
+                el.elementClass == "TStreamerBase" && el.fName == "TObject" ->
+                    objs.forEach { readTObject(it) }
+                el.elementClass == "TStreamerBase" ->
+                    error("memberwise TClonesArray of $className: base ${el.fName} is not supported")
+                t in DataTypes.kChar..DataTypes.kFloat16 && t != DataTypes.kCharStar ->
+                    objs.forEach { it[el.fName] = readBasic(t, el) }
+                t in (DataTypes.kOffsetL + DataTypes.kChar)..(DataTypes.kOffsetL + DataTypes.kFloat16) ->
+                    objs.forEach { o -> o[el.fName] = List(el.fArrayLength) { readBasic(t - DataTypes.kOffsetL, el) } }
+                t == DataTypes.kTString ->
+                    objs.forEach { it[el.fName] = cursor.readTString() }
+                else -> error("memberwise TClonesArray of $className: member ${el.fName} (fType=$t) is not supported")
+            }
+        }
+        return if (className == "TObjString") objs.map { it["fString"] as? String ?: "" } else objs
+    }
+
     private fun readTRef(): Map<String, Any?> {
         val out = LinkedHashMap<String, Any?>()
         out["@class"] = "TRef"
+        // TRef::Streamer = TObject::Streamer (fUniqueID is the referenced object's id) + UShort_t pidf,
+        // 12 bytes in total. Without pidf every following TRef in the entry is shifted by 2 bytes.
+        // (With kHasUUID set a TObjString UUID is written instead of pidf; not seen in practice.)
         readTObject(out)
+        out["fPID"] = cursor.u16()
         return out
     }
 
@@ -362,20 +401,99 @@ class ObjectStream(
     private fun readSTLScalar(rawType: String): Any? {
         val isPointer = rawType.trimEnd().endsWith("*")
         val t = rawType.trim().removeSuffix("*").trim()
-        return when (t) {
-            "string", "std::string" -> readStlStringElement()
-            "bool", "Bool_t" -> cursor.u8() != 0
-            "char", "Char_t" -> cursor.i8()
-            "unsigned char", "UChar_t", "Byte_t" -> cursor.u8()
-            "short", "Short_t" -> cursor.i16()
-            "unsigned short", "UShort_t" -> cursor.u16()
-            "int", "Int_t" -> cursor.i32()
-            "unsigned int", "UInt_t" -> cursor.i32().toLong() and 0xFFFFFFFFL
-            "long", "Long_t", "long long", "Long64_t" -> cursor.i64()
-            "unsigned long", "ULong_t", "unsigned long long", "ULong64_t" -> cursor.i64()
-            "float", "Float_t" -> cursor.f32()
-            "double", "Double_t" -> cursor.f64()
-            else -> if (isPointer) readObjectAny() else readClass(t)
+        if (t == "string" || t == "std::string") return readStlStringElement()
+        // Elements of STL collections carry no range: Double32_t is a float, Float16_t 12-bit truncated.
+        BasicType.ofCppName(t)?.let { return it.read(cursor) }
+        return if (isPointer) readObjectAny() else readClass(t)
+    }
+
+    private fun isStlTypeName(typeName: String): Boolean {
+        val bare = typeName.trim().removePrefix("std::")
+        return STL_OBJECT_PREFIXES.any { bare.startsWith(it) }
+    }
+
+    /**
+     * An STL container streamed as a whole object (top-level branch, container element, map value...).
+     *
+     * Object-wise:  [bcnt+version] i32 n, then n elements (map: key, value, key, value...).
+     * Member-wise (version has 0x4000), verified on uproot-issue367b.root:
+     *   [bcnt+version|0x4000] i16 classVersion [u32 checksum if classVersion == 0] i32 n
+     *   then for a map: [bcnt+version] n keys, [bcnt+version] n values; nested values carry no headers.
+     */
+    private fun readStlObject(typeName: String): Any? {
+        val start = cursor.pointer
+        val peek = cursor.peekU32()
+        val v = if ((peek and kByteCountMask) != 0L && peek != kNewClassTag) version()
+        else ObjectVersion(version = 0, byteCount = 0, start = start)
+        try {
+            if (v.memberWise) {
+                val clVersion = cursor.i16().toInt()
+                if (clVersion == 0) cursor.u32L()
+            }
+            val n = cursor.i32()
+            require(n in 0..(data.size - cursor.pointer)) {
+                "$typeName: declared size $n exceeds remaining buffer at pointer ${cursor.pointer}"
+            }
+            val bare = typeName.trim().removePrefix("std::")
+            val isMap = bare.startsWith("map<") || bare.startsWith("multimap<") || bare.startsWith("unordered_map<")
+            if (isMap) {
+                val (keyType, valueType) = stlPairTypes(typeName)
+                if (v.memberWise) {
+                    val keys = readStlBlock(keyType, n)
+                    val values = readStlBlock(valueType, n)
+                    return List(n) { linkedMapOf("key" to keys[it], "value" to values[it]) }
+                }
+                return List(n) { linkedMapOf("key" to readStlValue(keyType, true), "value" to readStlValue(valueType, true)) }
+            }
+            val open = typeName.indexOf('<')
+            val close = typeName.lastIndexOf('>')
+            val elemType = splitTemplateArgs(typeName.substring(open + 1, close)).first()
+            if (v.memberWise) {
+                val plain = elemType.trim().removeSuffix("*").trim()
+                if (isStlTypeName(plain) || plain.removePrefix("std::") == "string" || plain == "TString" || BasicType.ofCppName(plain) != null)
+                    return List(n) { readStlValue(elemType, false) }
+                cursor.pointer -= 4           // readMemberwiseVector reads the size itself
+                return readMemberwiseVector(elemType.trimEnd('*').trim())
+            }
+            return List(n) { readStlValue(elemType, true) }
+        } finally {
+            seekEnd(v)
+        }
+    }
+
+    /** n values of [type] preceded by one bcnt+version header (a member-wise column). */
+    private fun readStlBlock(type: String, n: Int): List<Any?> {
+        val peek = cursor.peekU32()
+        val v = if ((peek and kByteCountMask) != 0L && peek != kNewClassTag) version() else null
+        try {
+            return List(n) { readStlValue(type, false) }
+        } finally {
+            if (v != null) seekEnd(v)
+        }
+    }
+
+    /** One value of [type]; [allowHeader] lets strings and nested containers carry their own bcnt+version. */
+    private fun readStlValue(type: String, allowHeader: Boolean): Any? {
+        val t = type.trim()
+        val bare = t.removePrefix("std::")
+        return when {
+            bare == "string" -> if (allowHeader) readStlStringElement() else cursor.readTString()
+            t == "TString" -> cursor.readTString()
+            isStlTypeName(t) && allowHeader -> readStlObject(t)
+            isStlTypeName(t) -> {
+                // nested container inside a member-wise column: bare i32 size + elements
+                if (bare.startsWith("map<") || bare.startsWith("multimap<") || bare.startsWith("unordered_map<")) {
+                    val (k, v) = stlPairTypes(t)
+                    val m = cursor.i32()
+                    List(m) { linkedMapOf("key" to readStlValue(k, false), "value" to readStlValue(v, false)) }
+                } else {
+                    val elem = splitTemplateArgs(t.substring(t.indexOf('<') + 1, t.lastIndexOf('>'))).first()
+                    val m = cursor.i32()
+                    require(m in 0..(data.size - cursor.pointer)) { "$t: nested size $m at pointer ${cursor.pointer}" }
+                    List(m) { readStlValue(elem, false) }
+                }
+            }
+            else -> readSTLScalar(t)
         }
     }
 
@@ -424,7 +542,7 @@ class ObjectStream(
             if (el.elementClass == "TStreamerBase") {
                 for (i in 0 until size) readTObject(results[i])
             } else {
-                for (i in 0 until size) results[i][el.fName] = readBasic(el.fType)
+                for (i in 0 until size) results[i][el.fName] = readBasic(el.fType, el)
             }
         }
         return results
@@ -709,7 +827,7 @@ class ObjectStream(
             "TRef" -> readTRef()
             "TObject" -> LinkedHashMap<String, Any?>().also { readTObject(it) }
             "TObjString" -> readByStreamer(className)["fString"] as? String ?: ""
-            else -> readByStreamer(className)
+            else -> if (isStlTypeName(className)) readStlObject(className) else readByStreamer(className)
         }
     }
 
@@ -776,13 +894,13 @@ class ObjectStream(
 
             // Reads scalar values for fundamental primitive data types.
             elementType in DataTypes.kChar..DataTypes.kFloat16
-                -> out[element.fName] = readBasic(elementType)
+                -> out[element.fName] = readBasic(elementType, element)
 
             // Handles fixed-size arrays of primitive values by stripping the memory layout offset.
             elementType in (DataTypes.kOffsetL + DataTypes.kChar)..(DataTypes.kOffsetL + DataTypes.kFloat16)
                 -> {
                 val base = elementType - DataTypes.kOffsetL
-                out[element.fName] = List(element.fArrayLength) { readBasic(base) }
+                out[element.fName] = List(element.fArrayLength) { readBasic(base, element) }
             }
 
             // Processes variable-length arrays driven by a separate length counter attribute.
@@ -790,7 +908,7 @@ class ObjectStream(
                 val base = elementType - DataTypes.kOffsetP
                 val flag = cursor.u8()
                 val size = if (flag == 0) 0 else (out[element.fCountName] as? Number)?.toInt() ?: 0
-                out[element.fName] = readCountedArray(base, size)
+                out[element.fName] = readCountedArray(base, size, element)
             }
 
             // Deserializes standard optimized framework-native string types.
@@ -879,7 +997,7 @@ class ObjectStream(
     /**
      * Reads a variable-length array of primitive values from the stream.
      */
-    private fun readCountedArray(base: Int, size: Int): List<Any> {
+    private fun readCountedArray(base: Int, size: Int, element: TStreamerElement): List<Any> {
         if (size <= 0) return emptyList()
 
         // Evaluates a legacy platform compatibility edge case for 64-bit integer tracking variables.
@@ -895,31 +1013,21 @@ class ObjectStream(
         }
 
         // Sequentially extracts the array items
-        return List(size) { readBasic(base) }
+        return List(size) { readBasic(base, element) }
     }
 
     /**
-     * Decodes a single scalar primitive value from the binary stream based on its type code.
+     * Decodes a single basic value of type code [t] (1..19). [element] supplies the title range
+     * of Double32_t / Float16_t members; everything else about sizes and decoding is in [BasicType].
      */
-    private fun readBasic(t: Int): Any = when (t) {
-        DataTypes.kChar, DataTypes.kLegacyChar -> cursor.i8()
-        DataTypes.kShort -> cursor.i16()
-        DataTypes.kInt, DataTypes.kCounter -> cursor.i32()
-        DataTypes.kLong, DataTypes.kLong64, DataTypes.kULong, DataTypes.kULong64 -> cursor.i64()
-        DataTypes.kFloat -> cursor.f32()
-        DataTypes.kDouble -> cursor.f64()
-        DataTypes.kDouble32 -> cursor.f32().toDouble()
-        DataTypes.kCharStar -> {
+    private fun readBasic(t: Int, element: TStreamerElement? = null): Any {
+        if (t == DataTypes.kCharStar) {
             val size = cursor.i32()
-            if (size <= 0) "" else String(data, cursor.pointer, size, Charsets.ISO_8859_1)
+            return if (size <= 0) "" else String(data, cursor.pointer, size, Charsets.ISO_8859_1)
                 .also { cursor.pointer += size }
         }
-        DataTypes.kUChar -> cursor.u8()
-        DataTypes.kUShort -> cursor.u16()
-        DataTypes.kUInt, DataTypes.kBits -> cursor.i32().toLong() and 0xFFFFFFFFL
-        DataTypes.kBool -> cursor.u8() != 0
-        DataTypes.kFloat16 -> Float.fromBits(cursor.u16() shl 16)
-        else -> error("unresolved base type $t")
+        val type = BasicType.ofCode(t) ?: error("unresolved base type $t")
+        return type.read(cursor, RealPacking.of(type, element?.fTitle))
     }
 
 }

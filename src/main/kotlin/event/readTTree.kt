@@ -78,6 +78,8 @@ data class TLeaf(
     val fLenType: Int,
     val unsigned: Boolean,
     val leafCountName: String?,
+    /** Leaf title; for TLeafD32/TLeafF16 it carries the "[xmin,xmax,nbits]" range. */
+    val title: String? = null,
 )
 
 private fun embeddedBasketFrom(m: Map<String, Any?>): BasketData? {
@@ -104,6 +106,7 @@ private fun leafFrom(node: Map<String, Any?>): TLeaf {
         fLenType = (node["fLenType"] as? Number)?.toInt() ?: 0,
         unsigned = node["fIsUnsigned"] == true,
         leafCountName = leafCount?.get("fName") as? String,
+        title = node["fTitle"] as? String,
     )
 }
 
@@ -179,8 +182,17 @@ class BranchView(
         require(leaves.size == 1) {
             "ветка $name содержит ${leaves.size} листьев — не поддержано"
         }
-        interpretationOf(leaves[0], entryOffsetLen)
+        interpretationOf(leaves[0], entryOffsetLen, streamerElementTitle)
     }
+
+    /** Title of this member's streamer element in the owner class (fID-th element), if known. */
+    private val streamerElementTitle: String?
+        get() {
+            val id = (members["fID"] as? Number)?.toInt() ?: return null
+            if (id < 0) return null
+            val owner = objectClassName ?: return null
+            return context?.streamers?.get(owner)?.fElements?.getOrNull(id)?.fTitle
+        }
 
     fun basketEntryStart(i: Int): Long = entryOffsets.getOrElse(i) { 0L }
     fun basketEntryStop(i: Int): Long =

@@ -1,5 +1,7 @@
 package monkey1.event
 
+import monkey1.models.BasicType
+import monkey1.models.RealPacking
 import monkey1.models.TStreamerElement
 import monkey1.models.TStreamerInfo
 import monkey1.parsers.ObjectStream
@@ -10,28 +12,25 @@ import monkey1.utils.putAny
 import monkey1.utils.treeContext
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.put
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
-private fun isBasicStreamerType(t: Int?): Boolean {
-    if (t == null) return false
-    val base = if (t in 20..39) t - 20 else t
-    return base in 1..19 && base != 7
-}
+/** A number or an array of numbers (fixed "[N]" or variable "*[fN]"), see [BasicType.ofStreamerType]. */
+private fun isBasicStreamerType(t: Int?): Boolean = BasicType.ofStreamerType(t) != null
 
 /** TBranchElement index of its streamer element in the owner class; -1 for top-level branches. */
 private val BranchView.elementId: Int get() = (members["fID"] as? Number)?.toInt() ?: -1
 
 /** An unsplit object stored whole in a top-level branch (as opposed to a data member of a split object). */
 private val BranchView.isWholeObject: Boolean
-    get() = objectClassName != null && splitLevel == 0 && elementId < 0
+    get() = objectClassName != null && elementId < 0 && subBranches.isEmpty() &&
+            // An STL container that cannot be split keeps the requested fSplitLevel (e.g. 99),
+            // so splitLevel alone does not tell; a non-basic leaf type (fType=-1) does.
+            (splitLevel == 0 || !isBasicStreamerType(leaf?.fType))
 
 private fun decodeCounts(basket: BasketData, leaf: TLeaf): List<Any> {
-    if (leaf.className == "TLeafElement" && !isBasicStreamerType(leaf.fType)) {
-        val b = ByteBuffer.wrap(basket.data, 0, basket.dataLength).order(ByteOrder.BIG_ENDIAN)
-        return List(basket.dataLength / 4) { b.int }
-    }
-    return decodeFlat(basket.data.copyOfRange(0, basket.dataLength), leaf)
+    // The counter of a split collection (TClonesArray / STL node) is a TLeafElement with fType -1 holding Int_t.
+    val type = leaf.basicType() ?: if (leaf.className == "TLeafElement") BasicType.INT
+    else error("counter leaf ${leaf.name} (${leaf.className}) is not a number")
+    return type.decodeAll(basket.data, 0, basket.dataLength / type.size())
 }
 
 private fun memberTypeName(branch: BranchView, streamers: Map<String, TStreamerInfo>): String? {
@@ -51,6 +50,10 @@ private fun memberTypeName(branch: BranchView, streamers: Map<String, TStreamerI
 private fun countBranchFor(tree: BranchView, subBranch: BranchView, parent: BranchView? = null): BranchView? {
     val countName = subBranch.leaf?.leafCountName
     if (countName != null) {
+        // Prefer the nearest candidates: the collection branch itself and the tree's top-level branches.
+        // A global name map may hold only one of several same-named branches (see branchesByName).
+        parent?.takeIf { p -> p.name == countName || p.leaves.any { it.name == countName } }?.let { return it }
+        tree.subBranches.firstOrNull { b -> b.name == countName || b.leaves.any { it.name == countName } }?.let { return it }
         val byName = branchesByName(tree)
         byName[countName]?.let { return it }
         byName.values.firstOrNull { b -> b.leaves.any { it.name == countName } }?.let { return it }
@@ -76,17 +79,9 @@ private fun noBasketFor(branch: BranchView, entry: Long): Nothing {
     )
 }
 
-private fun baseScalarSize(fType: Int): Int = when (fType) {
-    1, 10, 11, 18 -> 1
-    2, 12 -> 2
-    3, 5, 6, 9, 13, 15 -> 4
-    4, 8, 14, 16, 17 -> 8
-    else -> 0
-}
+internal data class FieldType(val fType: Int, val fArrayLength: Int, val fTypeName: String, val fTitle: String? = null)
 
-internal data class FieldType(val fType: Int, val fArrayLength: Int, val fTypeName: String)
-
-private fun TStreamerElement.asFieldType() = FieldType(fType, fArrayLength, fTypeName)
+private fun TStreamerElement.asFieldType() = FieldType(fType, fArrayLength, fTypeName, fTitle)
 
 private val TOBJECT_FIELDS = mapOf(
     "fUniqueID" to FieldType(fType = 13, fArrayLength = 1, fTypeName = "UInt_t"),   // kUInt
@@ -176,101 +171,22 @@ private fun resolveFieldTypeCached(
     return caches.fieldTypes.getOrPut(key) { resolveFieldType(streamers, ownerClass, segments) }
 }
 
-private fun elementScalarSize(el: FieldType): Int {
-    val isFixedArray = el.fType in 20..39
-    val base = if (isFixedArray) el.fType - 20 else el.fType
-    val baseSize = baseScalarSize(base)
-    if (baseSize == 0) return 0
-    return baseSize * (if (isFixedArray) el.fArrayLength.coerceAtLeast(1) else 1)
+/** Basic type of a split member, or null for containers/objects (a "T* fX; //[fN]" member inside clones included). */
+private fun FieldType.basicType(): BasicType? = BasicType.ofStreamerType(fType, allowVariableArray = false)
+
+private fun FieldType.packing(type: BasicType): RealPacking = RealPacking.of(type, fTitle)
+
+/** Bytes one clone contributes to a split member branch; 0 for non-basic members. */
+private fun elementByteSize(el: FieldType): Int {
+    val type = el.basicType() ?: return 0
+    val perClone = if (BasicType.isFixedArray(el.fType)) el.fArrayLength.coerceAtLeast(1) else 1
+    return type.size(el.packing(type)) * perClone
 }
 
 private fun decodeFlatByElement(data: ByteArray, el: FieldType): List<Any> {
-    val isFixedArray = el.fType in 20..39
-    val fType = if (isFixedArray) el.fType - 20 else el.fType
-    val scalarSize = baseScalarSize(fType)
-    require(scalarSize > 0) { "unresolved fType=${el.fType}" }
-    val unsigned = fType in setOf(11, 12, 13, 14, 17)
-    val b = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
-    val count = data.size / scalarSize
-    return List(count) {
-        when (fType) {
-            1, 11 -> if (unsigned) b.get().toInt() and 0xFF else b.get().toInt()
-            18 -> b.get().toInt() != 0
-            2, 12 -> if (unsigned) b.short.toInt() and 0xFFFF else b.short.toInt()
-            3, 6, 13 -> if (unsigned) b.int.toLong() and 0xFFFFFFFFL else b.int
-            15 -> b.int.toLong() and 0xFFFFFFFFL
-            4, 16, 17 -> b.long
-            5 -> b.float
-            9 -> b.float.toDouble()
-            8 -> b.double
-            else -> error("unreachable: fType=$fType")
-        }
-    }
-}
-
-private fun leafElementSize(leaf: TLeaf): Int {
-    if (leaf.className == "TLeafElement") {
-        if (leaf.fLenType > 0) return leaf.fLenType
-        val fType = leaf.fType ?: return 0
-        val isFixedArray = fType in 20..39
-        val base = if (isFixedArray) fType - 20 else fType
-        val baseSize = baseScalarSize(base)
-        if (baseSize == 0) return 0
-        return baseSize * (if (isFixedArray) leaf.fLen else 1)
-    }
-    return when (leaf.className) {
-        "TLeafB", "TLeafO" -> 1
-        "TLeafS" -> 2
-        "TLeafI", "TLeafF" -> 4
-        "TLeafL", "TLeafD" -> 8
-        else -> 0
-    }
-}
-
-private fun decodeFlat(data: ByteArray, leaf: TLeaf): List<Any> {
-    val cls = leaf.className
-    val unsigned = leaf.unsigned
-    val size = leafElementSize(leaf)
-    require(size > 0) { "couldn't define the leaf size: $leaf" }
-
-    if (cls == "TLeafElement") {
-        val fTypeRaw = leaf.fType ?: error(" TLeafElement doesn't have fType: $leaf")
-        val isFixedArray = fTypeRaw in 20..39
-        val fType = if (isFixedArray) fTypeRaw - 20 else fTypeRaw
-        val scalarSize = baseScalarSize(fType)
-        if (scalarSize == 0) error("unresolved fType=$fTypeRaw for ${leaf.name}")
-        val b = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
-        val count = data.size / scalarSize
-        return List(count) {
-            when (fType) {
-                1, 11 -> if (unsigned) b.get().toInt() and 0xFF else b.get().toInt()
-                18 -> b.get().toInt() != 0
-                2, 12 -> if (unsigned) b.short.toInt() and 0xFFFF else b.short.toInt()
-                3, 6, 13 -> if (unsigned) b.int.toLong() and 0xFFFFFFFFL else b.int
-                15 -> b.int.toLong() and 0xFFFFFFFFL
-                4, 16, 17 -> b.long
-                5 -> b.float
-                9 -> b.float.toDouble()
-                8 -> b.double
-                else -> error("unreachable: fType=$fType")
-            }
-        }
-    }
-
-    val b = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
-    val count = data.size / size
-    return List(count) {
-        when (cls) {
-            "TLeafO" -> b.get().toInt() != 0
-            "TLeafB" -> if (unsigned) b.get().toInt() and 0xFF else b.get().toInt()
-            "TLeafS" -> if (unsigned) b.short.toInt() and 0xFFFF else b.short.toInt()
-            "TLeafI" -> if (unsigned) b.int.toLong() and 0xFFFFFFFFL else b.int
-            "TLeafL" -> b.long
-            "TLeafF" -> b.float
-            "TLeafD" -> b.double
-            else -> error("unresolved leaf type $cls")
-        }
-    }
+    val type = el.basicType() ?: error("fType=${el.fType} (${el.fTypeName}) is not a basic type")
+    val packing = el.packing(type)
+    return type.decodeAll(data, 0, data.size / type.size(packing), packing)
 }
 
 private fun readObjectEntry(
@@ -308,11 +224,6 @@ private fun readObjectEntry(
     val stream = ObjectStream(basket.data, basket.keylen, streamers)
     stream.cursor.pointer = from
     val result = stream.readEntryObject(className)
-    if (stream.cursor.pointer != to) {
-        System.err.println(
-            "[readObjectEntry] WARNING entry=$entry consumed=${stream.cursor.pointer - from} expected=${to - from}"
-        )
-    }
     return result
 }
 
@@ -367,7 +278,7 @@ private fun readCountedValues(
         val prefix = countPrefixSums(cb, countBasketIndex, countBasket, countLeaf)
         if (local >= prefix.size - 1) error("local=$local >= counts.size=${prefix.size - 1}")
 
-        val size = elementScalarSize(element)
+        val size = elementByteSize(element)
         val offsetElems = prefix[local]
         val countElems = prefix[local + 1] - prefix[local]
         fromByte = (offsetElems * size).toInt()
@@ -541,8 +452,7 @@ private fun assembleSplitCollection(
                 ?: error("no objectClass for ${branch.name}")
             val element = resolveFieldTypeCached(tree.context?.caches, streamers, ownerClass, path)
 
-            val baseType = if (element.fType in 20..39) element.fType - 20 else element.fType
-            val isContainer = baseScalarSize(baseType) == 0
+            val isContainer = element.basicType() == null
 
             if (isContainer) {
                 val values = try {
