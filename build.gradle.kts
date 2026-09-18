@@ -4,7 +4,7 @@ plugins {
 }
 
 application {
-    mainClass.set("MainKt")
+    mainClass.set("krootio.MainKt")
 }
 
 group = "krootio"
