@@ -1,7 +1,4 @@
-package models
-
-import models.TKey
-import models.TList
+package space.kscience.krootio.models
 
 class StreamerInfo(
     val tKey: TKey,

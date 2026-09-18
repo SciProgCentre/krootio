@@ -1,7 +1,7 @@
-package models
+package space.kscience.krootio.models
 
-import event.Dtype
-import utils.Cursor
+import space.kscience.krootio.event.Dtype
+import space.kscience.krootio.utils.Cursor
 
 enum class BasicType(
     val code: Int,

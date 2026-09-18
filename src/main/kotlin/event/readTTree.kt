@@ -1,9 +1,10 @@
-package event
-import models.TKey
-import utils.TreeReadContext
-import parsers.readTKey
-import utils.putAny
-import utils.unzipRoot
+package space.kscience.krootio.event
+
+import space.kscience.krootio.models.TKey
+import space.kscience.krootio.utils.TreeReadContext
+import space.kscience.krootio.parsers.readTKey
+import space.kscience.krootio.utils.putAny
+import space.kscience.krootio.utils.unzipRoot
 import space.kscience.dataforge.meta.Meta
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

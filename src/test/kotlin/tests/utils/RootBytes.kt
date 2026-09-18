@@ -1,6 +1,6 @@
-package utils
+package space.kscience.krootio.tests.utils
 
-import parsers.ObjectStream
+import space.kscience.krootio.parsers.ObjectStream
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 

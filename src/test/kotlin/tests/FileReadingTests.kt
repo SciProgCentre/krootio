@@ -1,9 +1,9 @@
-package tests
+package space.kscience.krootio.tests
 
-import event.BranchView
-import event.readBranchesData
-import utils.KRootFile
-import utils.branchesByName
+import space.kscience.krootio.event.BranchView
+import space.kscience.krootio.event.readBranchesData
+import space.kscience.krootio.utils.KRootFile
+import space.kscience.krootio.utils.branchesByName
 import space.kscience.dataforge.meta.*
 import space.kscience.dataforge.meta.get
 import java.io.File

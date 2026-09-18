@@ -1,4 +1,4 @@
-package utils
+package space.kscience.krootio.utils
 
 /** Contains the current read position in a byte buffer and decodes primitive values from it.
  * We need that class to not dublicate primitive value calculation functions

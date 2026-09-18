@@ -1,7 +1,7 @@
-package krootio
+package space.kscience.krootio
 
-import event.readBranchesData
-import utils.KRootFile
+import space.kscience.krootio.event.readBranchesData
+import space.kscience.krootio.utils.KRootFile
 import java.io.File
 
 fun main() {

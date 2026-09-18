@@ -1,8 +1,8 @@
-package parsers
+package space.kscience.krootio.parsers
 
-import models.TKey
-import models.TStreamerInfo
-import utils.unzipRoot
+import space.kscience.krootio.models.TKey
+import space.kscience.krootio.models.TStreamerInfo
+import space.kscience.krootio.utils.unzipRoot
 import java.nio.ByteBuffer
 
 /**

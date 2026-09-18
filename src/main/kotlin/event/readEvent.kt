@@ -1,16 +1,15 @@
-package event
+package space.kscience.krootio.event
 
-import event.basicType
-import models.BasicType
-import models.RealPacking
-import models.TStreamerElement
-import models.TStreamerInfo
-import parsers.ObjectStream
-import utils.Cursor
-import utils.LruCache
-import utils.branchesByName
-import utils.putAny
-import utils.treeContext
+import space.kscience.krootio.models.BasicType
+import space.kscience.krootio.models.RealPacking
+import space.kscience.krootio.models.TStreamerElement
+import space.kscience.krootio.models.TStreamerInfo
+import space.kscience.krootio.parsers.ObjectStream
+import space.kscience.krootio.utils.Cursor
+import space.kscience.krootio.utils.LruCache
+import space.kscience.krootio.utils.branchesByName
+import space.kscience.krootio.utils.putAny
+import space.kscience.krootio.utils.treeContext
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.put
 

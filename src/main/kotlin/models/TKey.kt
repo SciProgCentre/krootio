@@ -1,4 +1,4 @@
-package models
+package space.kscience.krootio.models
 
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaRepr

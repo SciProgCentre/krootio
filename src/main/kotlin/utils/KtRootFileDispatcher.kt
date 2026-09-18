@@ -1,10 +1,10 @@
-package utils
+package space.kscience.krootio.utils
 
-import event.BranchView
-import event.ReadCaches
-import models.KtRootFile
-import models.TStreamerInfo
-import parsers.getKtRootFile
+import space.kscience.krootio.event.BranchView
+import space.kscience.krootio.event.ReadCaches
+import space.kscience.krootio.models.KtRootFile
+import space.kscience.krootio.models.TStreamerInfo
+import space.kscience.krootio.parsers.getKtRootFile
 import space.kscience.dataforge.meta.Meta
 import kotlin.collections.component1
 import kotlin.collections.component2

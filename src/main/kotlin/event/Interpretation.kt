@@ -1,7 +1,7 @@
-package event
+package space.kscience.krootio.event
 
-import models.BasicType
-import models.RealPacking
+import space.kscience.krootio.models.BasicType
+import space.kscience.krootio.models.RealPacking
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

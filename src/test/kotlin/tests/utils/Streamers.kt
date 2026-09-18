@@ -1,8 +1,8 @@
-package utils
+package space.kscience.krootio.tests.utils
 
-import models.TObject
-import models.TStreamerElement
-import models.TStreamerInfo
+import space.kscience.krootio.models.TObject
+import space.kscience.krootio.models.TStreamerElement
+import space.kscience.krootio.models.TStreamerInfo
 
 internal val NO_TOBJECT = TObject(1, 0u, 0u, null)
 

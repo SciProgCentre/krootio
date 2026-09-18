@@ -1,4 +1,4 @@
-package utils
+package space.kscience.krootio.utils
 
 import com.github.luben.zstd.Zstd
 import net.jpountz.lz4.LZ4Factory

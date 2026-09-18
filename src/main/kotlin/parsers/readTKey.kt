@@ -1,6 +1,6 @@
-package parsers
+package space.kscience.krootio.parsers
 
-import models.TKey
+import space.kscience.krootio.models.TKey
 import java.nio.ByteBuffer
 
 fun readTKey(buf: ByteBuffer): TKey {

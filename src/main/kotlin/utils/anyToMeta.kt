@@ -1,4 +1,4 @@
-package utils
+package space.kscience.krootio.utils
 
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaRepr

@@ -1,7 +1,7 @@
-package tests
+package space.kscience.krootio.tests
 
-import utils.rootBytes
-import utils.stream
+import space.kscience.krootio.tests.utils.rootBytes
+import space.kscience.krootio.tests.utils.stream
 import kotlin.collections.get
 import kotlin.test.Test
 import kotlin.test.assertEquals

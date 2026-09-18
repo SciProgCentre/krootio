@@ -1,4 +1,4 @@
-package models
+package space.kscience.krootio.models
 
 class KtRootFile(
     val fileHeader: FileHeader,

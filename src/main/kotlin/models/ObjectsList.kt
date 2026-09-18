@@ -1,6 +1,6 @@
-package models
+package space.kscience.krootio.models
 
-import utils.putAny
+import space.kscience.krootio.utils.putAny
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaRepr
 

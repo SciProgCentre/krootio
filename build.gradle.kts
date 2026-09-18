@@ -4,10 +4,10 @@ plugins {
 }
 
 application {
-    mainClass.set("krootio.MainKt")
+    mainClass.set("space.kscience.krootio.MainKt")
 }
 
-group = "krootio"
+group = "space.kscience.krootio"
 version = "1.0-SNAPSHOT"
 
 repositories {

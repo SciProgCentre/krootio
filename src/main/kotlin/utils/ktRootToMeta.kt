@@ -1,6 +1,6 @@
-package utils
+package space.kscience.krootio.utils
 
-import models.KtRootFile
+import space.kscience.krootio.models.KtRootFile
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.put
 

@@ -1,4 +1,4 @@
-package parsers
+package space.kscience.krootio.parsers
 
 /**
  * Parses ROOT objects from a byte buffer according to their class's
@@ -7,11 +7,11 @@ package parsers
  * readClass is the only function meant to be called from outside this class.
  */
 
-import models.BasicType
-import models.RealPacking
-import models.TStreamerInfo
-import models.TStreamerElement
-import utils.Cursor
+import space.kscience.krootio.models.BasicType
+import space.kscience.krootio.models.RealPacking
+import space.kscience.krootio.models.TStreamerInfo
+import space.kscience.krootio.models.TStreamerElement
+import space.kscience.krootio.utils.Cursor
 
 /** ROOT data type layout constants for TBuffer binary serialization */
 private object DataTypes {

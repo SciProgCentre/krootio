@@ -1,15 +1,15 @@
-package parsers
+package space.kscience.krootio.parsers
 
-import models.StreamerInfo
-import models.TKey
-import models.TList
-import models.TObject
-import models.TStreamerElement
-import models.TStreamerInfo
+import space.kscience.krootio.models.StreamerInfo
+import space.kscience.krootio.models.TKey
+import space.kscience.krootio.models.TList
+import space.kscience.krootio.models.TObject
+import space.kscience.krootio.models.TStreamerElement
+import space.kscience.krootio.models.TStreamerInfo
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import utils.Cursor
-import utils.unzipRoot
+import space.kscience.krootio.utils.Cursor
+import space.kscience.krootio.utils.unzipRoot
 
 fun parseStreamerInfo(
     mappedStreamerInfo: ByteBuffer

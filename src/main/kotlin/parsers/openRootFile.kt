@@ -1,12 +1,12 @@
-package parsers
+package space.kscience.krootio.parsers
 
-import models.DataSegment
-import models.FileHeader
-import models.KtRootFile
-import models.ObjectsList
-import models.TDirectory
-import models.TKey
-import models.TStreamerInfo
+import space.kscience.krootio.models.DataSegment
+import space.kscience.krootio.models.FileHeader
+import space.kscience.krootio.models.KtRootFile
+import space.kscience.krootio.models.ObjectsList
+import space.kscience.krootio.models.TDirectory
+import space.kscience.krootio.models.TKey
+import space.kscience.krootio.models.TStreamerInfo
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

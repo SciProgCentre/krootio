@@ -1,12 +1,12 @@
-package tests
+package space.kscience.krootio.tests
 
-import event.BranchView
-import event.readBranchColumn
-import utils.FakeFile
-import utils.basketRecord
-import utils.branchOf
-import utils.embeddedBasketMap
-import utils.rootBytes
+import space.kscience.krootio.event.BranchView
+import space.kscience.krootio.event.readBranchColumn
+import space.kscience.krootio.tests.utils.FakeFile
+import space.kscience.krootio.tests.utils.basketRecord
+import space.kscience.krootio.tests.utils.branchOf
+import space.kscience.krootio.tests.utils.embeddedBasketMap
+import space.kscience.krootio.tests.utils.rootBytes
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

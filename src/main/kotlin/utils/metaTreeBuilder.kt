@@ -1,6 +1,6 @@
-package utils
+package space.kscience.krootio.utils
 
-import models.TKey
+import space.kscience.krootio.models.TKey
 
 // Flattens the nested directory/object structure of a ROOT file into a flat list,
 // so it can be correctly written into Meta.

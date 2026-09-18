@@ -1,9 +1,9 @@
-package event
+package space.kscience.krootio.event
 
-import models.BasicType
-import models.TStreamerInfo
-import parsers.ObjectStream
-import utils.Cursor
+import space.kscience.krootio.models.BasicType
+import space.kscience.krootio.models.TStreamerInfo
+import space.kscience.krootio.parsers.ObjectStream
+import space.kscience.krootio.utils.Cursor
 
 private val Cursor.remaining: Int get() = data.size - pointer
 

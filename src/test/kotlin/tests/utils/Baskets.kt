@@ -1,7 +1,7 @@
-package utils
+package space.kscience.krootio.tests.utils
 
-import event.ByteSource
-import event.*
+import space.kscience.krootio.event.BranchView
+import space.kscience.krootio.event.ByteSource
 import java.io.ByteArrayOutputStream
 
 internal fun basketRecord(data: ByteArray, nevBuf: Int, offsets: IntArray? = null): ByteArray {

@@ -1,4 +1,4 @@
-package event
+package space.kscience.krootio.event
 
 sealed class Column {
     abstract val size: Int
