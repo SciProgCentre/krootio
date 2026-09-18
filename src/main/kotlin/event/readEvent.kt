@@ -1,15 +1,16 @@
-package monkey1.event
+package event
 
-import monkey1.models.BasicType
-import monkey1.models.RealPacking
-import monkey1.models.TStreamerElement
-import monkey1.models.TStreamerInfo
-import monkey1.parsers.ObjectStream
-import monkey1.utils.Cursor
-import monkey1.utils.LruCache
-import monkey1.utils.branchesByName
-import monkey1.utils.putAny
-import monkey1.utils.treeContext
+import event.basicType
+import models.BasicType
+import models.RealPacking
+import models.TStreamerElement
+import models.TStreamerInfo
+import parsers.ObjectStream
+import utils.Cursor
+import utils.LruCache
+import utils.branchesByName
+import utils.putAny
+import utils.treeContext
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.put
 

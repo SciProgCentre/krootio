@@ -1,10 +1,10 @@
-package monkey1.utils
+package utils
 
-import monkey1.event.BranchView
-import monkey1.event.ReadCaches
-import monkey1.models.KtRootFile
-import monkey1.models.TStreamerInfo
-import monkey1.parsers.getKtRootFile
+import event.BranchView
+import event.ReadCaches
+import models.KtRootFile
+import models.TStreamerInfo
+import parsers.getKtRootFile
 import space.kscience.dataforge.meta.Meta
 import kotlin.collections.component1
 import kotlin.collections.component2

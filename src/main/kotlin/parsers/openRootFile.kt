@@ -1,12 +1,12 @@
-package monkey1.parsers
+package parsers
 
-import monkey1.models.DataSegment
-import monkey1.models.FileHeader
-import monkey1.models.KtRootFile
-import monkey1.models.ObjectsList
-import monkey1.models.TDirectory
-import monkey1.models.TKey
-import monkey1.models.TStreamerInfo
+import models.DataSegment
+import models.FileHeader
+import models.KtRootFile
+import models.ObjectsList
+import models.TDirectory
+import models.TKey
+import models.TStreamerInfo
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

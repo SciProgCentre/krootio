@@ -1,6 +1,7 @@
-package monkey1.integration.utils
+package utils
 
-import monkey1.event.*
+import event.ByteSource
+import event.*
 import java.io.ByteArrayOutputStream
 
 internal fun basketRecord(data: ByteArray, nevBuf: Int, offsets: IntArray? = null): ByteArray {
@@ -63,7 +64,9 @@ internal fun embeddedBasketBytes(data: ByteArray, nevBuf: Int, offsets: IntArray
         raw(key(keylen))
         u16(3); i32(32000); i32(if (offsets == null) data.size / maxOf(nevBuf, 1) else 1000); i32(nevBuf); i32(last)
         u8(if (offsets == null) 12 else 11)          // +10: буфер есть; %10 == 2: смещений нет
-        if (offsets != null) { i32(offsets.size); offsets.forEach { i32(it + keylen) } }
+        if (offsets != null) {
+            i32(offsets.size); offsets.forEach { i32(it + keylen) }
+        }
         raw(ByteArray(keylen)); raw(data)
     }
 }

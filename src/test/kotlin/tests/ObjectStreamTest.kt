@@ -1,7 +1,8 @@
-package monkey1.integration.tests
+package tests
 
-import monkey1.integration.utils.rootBytes
-import monkey1.integration.utils.stream
+import utils.rootBytes
+import utils.stream
+import kotlin.collections.get
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

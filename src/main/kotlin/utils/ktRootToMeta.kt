@@ -1,6 +1,6 @@
-package monkey1.utils
+package utils
 
-import monkey1.models.KtRootFile
+import models.KtRootFile
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.put
 

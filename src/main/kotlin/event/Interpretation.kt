@@ -1,7 +1,7 @@
-package monkey1.event
+package event
 
-import monkey1.models.BasicType
-import monkey1.models.RealPacking
+import models.BasicType
+import models.RealPacking
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

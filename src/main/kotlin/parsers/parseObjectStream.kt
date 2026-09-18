@@ -1,4 +1,4 @@
-package monkey1.parsers
+package parsers
 
 /**
  * Parses ROOT objects from a byte buffer according to their class's
@@ -7,11 +7,11 @@ package monkey1.parsers
  * readClass is the only function meant to be called from outside this class.
  */
 
-import monkey1.models.BasicType
-import monkey1.models.RealPacking
-import monkey1.models.TStreamerInfo
-import monkey1.models.TStreamerElement
-import monkey1.utils.Cursor
+import models.BasicType
+import models.RealPacking
+import models.TStreamerInfo
+import models.TStreamerElement
+import utils.Cursor
 
 /** ROOT data type layout constants for TBuffer binary serialization */
 private object DataTypes {

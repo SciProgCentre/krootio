@@ -1,7 +1,7 @@
-package monkey1.models
+package models
 
-import monkey1.models.TKey
-import monkey1.models.TList
+import models.TKey
+import models.TList
 
 class StreamerInfo(
     val tKey: TKey,

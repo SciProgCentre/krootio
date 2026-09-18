@@ -1,12 +1,12 @@
-package monkey1.integration.tests
+package tests
 
-import monkey1.event.BranchView
-import monkey1.event.readBranchColumn
-import monkey1.integration.utils.FakeFile
-import monkey1.integration.utils.basketRecord
-import monkey1.integration.utils.branchOf
-import monkey1.integration.utils.embeddedBasketMap
-import monkey1.integration.utils.rootBytes
+import event.BranchView
+import event.readBranchColumn
+import utils.FakeFile
+import utils.basketRecord
+import utils.branchOf
+import utils.embeddedBasketMap
+import utils.rootBytes
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

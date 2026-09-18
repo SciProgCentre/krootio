@@ -1,10 +1,9 @@
-package monkey1.event
-
-import monkey1.models.TKey
-import monkey1.utils.TreeReadContext
-import monkey1.parsers.readTKey
-import monkey1.utils.putAny
-import monkey1.utils.unzipRoot
+package event
+import models.TKey
+import utils.TreeReadContext
+import parsers.readTKey
+import utils.putAny
+import utils.unzipRoot
 import space.kscience.dataforge.meta.Meta
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

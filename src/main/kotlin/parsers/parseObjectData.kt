@@ -1,8 +1,8 @@
-package monkey1.parsers
+package parsers
 
-import monkey1.models.TKey
-import monkey1.models.TStreamerInfo
-import monkey1.utils.unzipRoot
+import models.TKey
+import models.TStreamerInfo
+import utils.unzipRoot
 import java.nio.ByteBuffer
 
 /**

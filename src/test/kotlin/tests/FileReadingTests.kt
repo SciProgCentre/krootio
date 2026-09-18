@@ -1,10 +1,11 @@
-package monkey1.integration
+package tests
 
-import monkey1.event.BranchView
-import monkey1.event.readBranchesData
-import monkey1.utils.KRootFile
-import monkey1.utils.branchesByName
+import event.BranchView
+import event.readBranchesData
+import utils.KRootFile
+import utils.branchesByName
 import space.kscience.dataforge.meta.*
+import space.kscience.dataforge.meta.get
 import java.io.File
 import java.lang.ref.WeakReference
 import kotlin.test.*

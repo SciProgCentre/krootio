@@ -1,15 +1,15 @@
-package monkey1.parsers
+package parsers
 
-import monkey1.models.StreamerInfo
-import monkey1.models.TKey
-import monkey1.models.TList
-import monkey1.models.TObject
-import monkey1.models.TStreamerElement
-import monkey1.models.TStreamerInfo
+import models.StreamerInfo
+import models.TKey
+import models.TList
+import models.TObject
+import models.TStreamerElement
+import models.TStreamerInfo
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import monkey1.utils.Cursor
-import monkey1.utils.unzipRoot
+import utils.Cursor
+import utils.unzipRoot
 
 fun parseStreamerInfo(
     mappedStreamerInfo: ByteBuffer

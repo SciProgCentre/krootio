@@ -1,8 +1,8 @@
-package monkey1.integration.utils
+package utils
 
-import monkey1.models.TObject
-import monkey1.models.TStreamerElement
-import monkey1.models.TStreamerInfo
+import models.TObject
+import models.TStreamerElement
+import models.TStreamerInfo
 
 internal val NO_TOBJECT = TObject(1, 0u, 0u, null)
 

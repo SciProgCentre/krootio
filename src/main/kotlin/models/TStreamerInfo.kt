@@ -1,4 +1,4 @@
-package monkey1.models
+package models
 
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaRepr

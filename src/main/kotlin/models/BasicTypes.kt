@@ -1,7 +1,7 @@
-package monkey1.models
+package models
 
-import monkey1.event.Dtype
-import monkey1.utils.Cursor
+import event.Dtype
+import utils.Cursor
 
 enum class BasicType(
     val code: Int,

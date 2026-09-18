@@ -1,6 +1,6 @@
-package monkey1.models
+package models
 
-import monkey1.utils.safeName
+import utils.safeName
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaRepr
 import space.kscience.dataforge.meta.put

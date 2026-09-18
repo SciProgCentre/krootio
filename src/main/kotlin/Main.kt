@@ -1,7 +1,7 @@
-package monkey1
 
-import monkey1.event.readBranchesData
-import monkey1.utils.KRootFile
+
+import event.readBranchesData
+import utils.KRootFile
 import java.io.File
 
 fun main() {

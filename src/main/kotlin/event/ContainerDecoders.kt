@@ -1,9 +1,9 @@
-package monkey1.event
+package event
 
-import monkey1.models.BasicType
-import monkey1.models.TStreamerInfo
-import monkey1.parsers.ObjectStream
-import monkey1.utils.Cursor
+import models.BasicType
+import models.TStreamerInfo
+import parsers.ObjectStream
+import utils.Cursor
 
 private val Cursor.remaining: Int get() = data.size - pointer
 

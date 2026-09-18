@@ -1,15 +1,15 @@
-package monkey1.integration.tests
+package tests
 
-import monkey1.event.BranchView
-import monkey1.event.readBranchesData
-import monkey1.integration.utils.FakeFile
-import monkey1.integration.utils.basketRecord
-import monkey1.integration.utils.embeddedBasketMap
-import monkey1.integration.utils.info
-import monkey1.integration.utils.rootBytes
-import monkey1.integration.utils.stlEl
-import monkey1.integration.utils.streamersOf
-import monkey1.utils.TreeReadContext
+import event.BranchView
+import event.readBranchesData
+import utils.FakeFile
+import utils.basketRecord
+import utils.embeddedBasketMap
+import utils.info
+import utils.rootBytes
+import utils.stlEl
+import utils.streamersOf
+import utils.TreeReadContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

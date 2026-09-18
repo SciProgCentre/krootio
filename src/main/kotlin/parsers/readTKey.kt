@@ -1,6 +1,6 @@
-package monkey1.parsers
+package parsers
 
-import monkey1.models.TKey
+import models.TKey
 import java.nio.ByteBuffer
 
 fun readTKey(buf: ByteBuffer): TKey {

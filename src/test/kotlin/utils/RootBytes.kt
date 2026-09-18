@@ -1,6 +1,6 @@
-package monkey1.integration.utils
+package utils
 
-import monkey1.parsers.ObjectStream
+import parsers.ObjectStream
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 

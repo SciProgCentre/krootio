@@ -1,4 +1,4 @@
-package monkey1.models
+package models
 
 class KtRootFile(
     val fileHeader: FileHeader,

@@ -4,10 +4,10 @@ plugins {
 }
 
 application {
-    mainClass.set("monkey1.MainKt")
+    mainClass.set("MainKt")
 }
 
-group = "monkey1"
+group = "krootio"
 version = "1.0-SNAPSHOT"
 
 repositories {
