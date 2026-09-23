@@ -57,6 +57,20 @@ class Cursor(
         pointer += n
     }
 
+    /**
+     * Checks a count read from the stream before allocating [n] items of at least [minItemBytes] bytes each:
+     * a garbage count must fail here, not in the allocation.
+     */
+    fun checkCount(n: Int, minItemBytes: Int = 1, what: String = "count"): Int {
+        val remaining = data.size - pointer
+        if (n < 0 || n.toLong() * minItemBytes > remaining) {
+            throw IndexOutOfBoundsException(
+                "Cursor: $what $n (x$minItemBytes byte(s)) exceeds remaining $remaining byte(s) at pointer=$pointer"
+            )
+        }
+        return n
+    }
+
     fun peekU32(): Long {
         if (pointer + 4 > data.size) return 0L
         var v = 0

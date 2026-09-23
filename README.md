@@ -8,6 +8,12 @@ val kRootFile = KRootFile.open("/path/file.root")
 ```
 
 ---
+### Getting geometry
+```
+val obj = kRootFile.getObject("FairGeoParSet")
+```
+
+---
 ### Getting a tree
 ```
 // one tree

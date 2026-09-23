@@ -3,8 +3,12 @@ package space.kscience.krootio.utils
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaRepr
 import space.kscience.dataforge.meta.MutableMeta
+import space.kscience.dataforge.meta.Null
 import space.kscience.dataforge.meta.Value
 import space.kscience.dataforge.meta.put
+import space.kscience.dataforge.meta.get
+import space.kscience.dataforge.meta.setIndexed
+import space.kscience.dataforge.names.Name
 
 fun safeName(raw: String): String =
     raw.map { if (it.isLetterOrDigit() || it == '_') it else '_' }
@@ -48,55 +52,45 @@ private fun MutableMeta.putPrimitiveList(k: String, list: List<*>) {
     k put Value.of(sanitized)
 }
 
+private const val ELEMENT = "element"
+
 fun MutableMeta.putAny(
     key: String,
     value: Any?,
-    depth: Int = 0,
     onPath: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap()),
     seen: MutableMap<Any, String> = java.util.IdentityHashMap(),
-    /** Полный путь до текущего узла — чтобы _ref указывал на что-то находимое. */
     path: String = "",
+    selfPath: String? = null,
 ) {
     val k = safeName(key)
-    val here = if (path.isEmpty()) k else "$path.$k"
-    if (depth > 12) {
-        k put "<...>"
-        return
-    }
-
+    val here = selfPath ?: if (path.isEmpty()) k else "$path.$k"
     when (value) {
-        null -> k put "null"
+        null -> k put Null
         is Meta -> k put value
         is MetaRepr -> k put value.toMeta()
 
         is Map<*, *> -> {
-            if (value in onPath) {
-                k put "<cycle>"
-                return
-            }
             val firstPath = seen[value]
             if (firstPath != null) {
-                // тот же объект уже развёрнут в другой ветке — не дублируем
                 k put Meta {
                     "_ref" put firstPath
                     (value["@class"] as? String)?.let { "_class" put it }
                 }
                 return
             }
-
             seen[value] = here
             onPath.add(value)
             val alloc = NameAllocator()
             k put Meta {
                 value.forEach { (kk, vv) ->
-                    putAny(alloc.allocate(kk.toString()), vv, depth + 1, onPath, seen, here)
+                    putAny(alloc.allocate(kk.toString()), vv, onPath, seen, here)
                 }
             }
             onPath.remove(value)
         }
 
         is List<*> -> when {
-            value.isEmpty() -> k put Meta { "size" put 0 }
+            value.isEmpty() -> putPrimitiveList(k, emptyList<Any?>())
             value.all { it is Number || it is String || it is Boolean } ->
                 putPrimitiveList(k, value)
             else -> {
@@ -105,12 +99,11 @@ fun MutableMeta.putAny(
                     return
                 }
                 onPath.add(value)
-                k put Meta {
-                    "size" put value.size
-                    value.forEachIndexed { i, e ->
-                        putAny("item$i", e, depth + 1, onPath, seen, here)
-                    }
+                val items = value.mapIndexed { i, e ->
+                    val tmp = Meta { putAny(ELEMENT, e, onPath, seen, here, selfPath = "$here[$i]") }
+                    tmp[ELEMENT] ?: Meta.EMPTY
                 }
+                setIndexed(Name.of(k), items)
                 onPath.remove(value)
             }
         }

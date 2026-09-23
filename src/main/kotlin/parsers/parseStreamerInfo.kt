@@ -283,10 +283,9 @@ private class RootStream(
         }
         val typeName = cursor.readTString()
 
-        // ROOT пишет bool как kUChar(11); чиним, иначе позже прочитаем не тот размер
         if (fType == 11 && (typeName == "Bool_t" || typeName == "bool")) fType = 18
 
-        seekEnd(inner)   // хвост v3 (fXmin/fXmax/fFactor) пропускаем по счётчику
+        seekEnd(inner)
 
         var baseVersion = 0
         var countName = ""

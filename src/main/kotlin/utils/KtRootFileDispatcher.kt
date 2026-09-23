@@ -60,7 +60,7 @@ class KRootFile private constructor(
         collectObjectTree(ktRootFile.dataRecords.objectsList.list, includeDirectoryNodes = false)
     }
 
-    private val objectsByKey: Map<String, Any?> by lazy {
+    val objectsByKey: Map<String, Any?> by lazy {
         objectEntries.associate { it.metaKey to it.value }
     }
 
@@ -94,17 +94,67 @@ class KRootFile private constructor(
         for (name in branchNames) {
             for ((_, tree) in trees()) {
                 val branch = getBranch(tree, name)
-                if (branch != null) {
-                    println("branch $name / tree ${tree.name} / branch ${branch.name} ")
-                    branches.add(branch)
-                }
+                if (branch != null) branches.add(branch)
             }
         }
         return branches
     }
 
+    // getting several trees by names
     fun getTreesList(treeNames: List<String>): MutableList<BranchView> {
         return trees().values.filter { it.name in treeNames }.toMutableList()
+    }
+
+    /**
+    * Finds all objects of the given class anywhere in the file, including ones nested inside other objects
+    * (e.g. TGeoManager inside FairGeoParSet).
+    *
+    * @param className ROOT class name, e.g. "TGeoManager"
+    * @return one node per found object, named by its fName (or [className] if it has none); empty if nothing found
+    */
+    fun getObjectsByClass(className: String): Meta = Meta {
+        val alloc = NameAllocator()
+        val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+
+        fun find(value: Any?, path: String) {
+            if (value == null || !visited.add(value)) return
+            when (value) {
+                is Map<*, *> -> {
+                    if (value["@class"] == className) {
+                        putAny(alloc.allocate(value["fName"] as? String ?: className), value)  // было: alloc.allocate(path)
+                        return
+                    }
+                    value.forEach { (k, v) -> find(v, "$path.$k") }
+                }
+                is List<*> -> value.forEachIndexed { i, v -> find(v, "$path[$i]") }
+            }
+        }
+
+        objectEntries.forEach { find(it.value, it.metaKey) }
+    }
+
+    /**
+     * Returns a top-level object of the file by its key, like TFile::Get in ROOT.
+     *
+     * @param path key as "name;cycle", or just "name" to take the latest cycle
+     * @return the object's fields at the root of the Meta; non-object values (e.g. TObjString) under value
+     */
+    fun getObject(path: String): Meta {
+        val entry = if (';' in path) objectEntries.firstOrNull { it.metaKey == path }
+        else objectEntries.filter { it.path == path }.maxByOrNull { it.cycle }
+        val value = entry?.value ?: error("object not found: $path")
+
+        return Meta {
+            val onPath = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+            val seen: MutableMap<Any, String> = java.util.IdentityHashMap()
+            val alloc = NameAllocator()
+            if (value is Map<*, *>) {
+                seen[value] = ""
+                value.forEach { (k, v) -> putAny(alloc.allocate(k.toString()), v, onPath, seen) }
+            } else {
+                putAny("value", value, onPath, seen)
+            }
+        }
     }
 
     /**

@@ -48,6 +48,7 @@ private const val kClassMask = 0x80000000L
 /** Indicates the offset added to the stream position when indexing objects in the reference map */
 private const val kMapOffset = 2
 
+
 /** Indicates that the object has already been serialized and should be read via its reference index */
 private const val kIsReferenced = 0x10
 
@@ -156,13 +157,14 @@ class ObjectStream(
 
     private fun readTArray(className: String): Any {
         val size = cursor.i32()
+        fun n(bytes: Int) = cursor.checkCount(size, bytes, "$className size")
         return when (className) {
-            "TArrayC" -> ByteArray(size) { cursor.i8() }
-            "TArrayS" -> ShortArray(size) { cursor.i16() }
-            "TArrayI" -> IntArray(size) { cursor.i32() }
-            "TArrayL", "TArrayL64" -> LongArray(size) { cursor.i64() }
-            "TArrayF" -> FloatArray(size) { cursor.f32() }
-            "TArrayD" -> DoubleArray(size) { cursor.f64() }
+            "TArrayC" -> ByteArray(n(1)) { cursor.i8() }
+            "TArrayS" -> ShortArray(n(2)) { cursor.i16() }
+            "TArrayI" -> IntArray(n(4)) { cursor.i32() }
+            "TArrayL", "TArrayL64" -> LongArray(n(8)) { cursor.i64() }
+            "TArrayF" -> FloatArray(n(4)) { cursor.f32() }
+            "TArrayD" -> DoubleArray(n(8)) { cursor.f64() }
             else -> error("Unknown class: $className")
         }
     }
@@ -229,6 +231,7 @@ class ObjectStream(
             // Unpacks the true element count by reversing the negative sign used by ROOT as a structural flag
             if (size < 0) size = -size
             out["fLowerBound"] = cursor.i32()
+            cursor.checkCount(size, 1, "TClonesArray size")
 
             if (version.memberWise) {
                 // BypassStreamer (the default): TBufferFile::WriteClones, members column by column.
@@ -484,7 +487,7 @@ class ObjectStream(
                 // nested container inside a member-wise column: bare i32 size + elements
                 if (bare.startsWith("map<") || bare.startsWith("multimap<") || bare.startsWith("unordered_map<")) {
                     val (k, v) = stlPairTypes(t)
-                    val m = cursor.i32()
+                    val m = cursor.checkCount(cursor.i32(), 1, "$t size")
                     List(m) { linkedMapOf("key" to readStlValue(k, false), "value" to readStlValue(v, false)) }
                 } else {
                     val elem = splitTemplateArgs(t.substring(t.indexOf('<') + 1, t.lastIndexOf('>'))).first()
@@ -839,9 +842,13 @@ class ObjectStream(
         val info = streamers[className]
 
         if (info == null) {
-            out["@unresolved"] = className
-            skipObject()
-            return out
+            // no recursive scanning: a nested unresolved class is just skipped
+            if (scanDepth > 0) {
+                out["@unresolved"] = className
+                skipObject()
+                return out
+            }
+            return readUnresolvedByScan(className, out)
         }
 
         val version = version(allowChecksum = true)
@@ -871,6 +878,66 @@ class ObjectStream(
         selfStack.removeLastOrNull()
         return out
 
+    }
+
+    /**
+     * Fallback for classes that have no TStreamerInfo in the file (e.g. classes with a hand-written Streamer).
+     * Scans the object bytes for embedded objects, written as "FF FF FF FF <ClassName>\0", whose classes
+     * are known from [streamers], and reads each of them via [readObjectAny].
+     * Found objects are stored as "@embedded0", "@embedded1", ...; wrapper's own fields are not decoded.
+     */
+    private var scanDepth = 0
+
+    private fun u32At(p: Int): Long =
+        ((data[p].toLong() and 0xFF) shl 24) or ((data[p + 1].toLong() and 0xFF) shl 16) or
+                ((data[p + 2].toLong() and 0xFF) shl 8) or (data[p + 3].toLong() and 0xFF)
+
+    private fun readUnresolvedByScan(className: String, out: MutableMap<String, Any?>): MutableMap<String, Any?> {
+        out["@class"] = className
+        out["@unresolved"] = className
+        val start = cursor.pointer
+
+        if (start + 4 > data.size) return out
+        val header32 = u32At(start)
+        val end = if ((header32 and kByteCountMask) != 0L && header32 != kNewClassTag)
+            minOf(data.size, start + (header32 and kByteCountMask.inv()).toInt() + 4)
+        else data.size
+        var i = start + 4
+        var n = 0
+        while (i < end - 5) {
+            if (data[i] == (-1).toByte() && data[i + 1] == (-1).toByte() &&
+                data[i + 2] == (-1).toByte() && data[i + 3] == (-1).toByte()
+            ) {
+                var j = i + 4
+                while (j < end && data[j] != 0.toByte()) j++
+                val name = String(data, i + 4, j - (i + 4), Charsets.US_ASCII)
+                if (i - 4 >= start && name in streamers && name.all { it.isLetterOrDigit() || it in "_:<>" }) {
+                    val hdr = u32At(i - 4)
+                    val count = (hdr and kByteCountMask.inv()).toInt()
+                    val objEnd = i + count // (i - 4) + 4 + count
+
+                    if ((hdr and kByteCountMask) != 0L && count > 0 && objEnd <= end) {
+                        cursor.pointer = i - 4
+                        scanDepth++
+                        val obj = try {
+                            runCatching { readObjectAny(rethrow = true) }.getOrNull()
+                        } finally {
+                            scanDepth--
+                        }
+
+                        if (obj != null && (obj as? Map<*, *>)?.containsKey("@error") != true && cursor.pointer == objEnd) {
+                            out["@embedded$n"] = obj
+                            n++
+                            i = objEnd
+                            continue
+                        }
+                    }
+                }
+            }
+            i++
+        }
+        cursor.pointer = end
+        return out
     }
 
     private val selfStack = ArrayDeque<MutableMap<String, Any?>>()
@@ -999,6 +1066,7 @@ class ObjectStream(
      */
     private fun readCountedArray(base: Int, size: Int, element: TStreamerElement): List<Any> {
         if (size <= 0) return emptyList()
+        cursor.checkCount(size, 1, "${element.fName} counted array size")
 
         // Evaluates a legacy platform compatibility edge case for 64-bit integer tracking variables.
         if ((base == DataTypes.kLong64 || base == DataTypes.kULong64) && currentDeclaredEnd != Int.MAX_VALUE) {
