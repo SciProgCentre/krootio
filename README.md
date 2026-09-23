@@ -12,9 +12,10 @@ val kRootFile = KRootFile.open("/path/file.root")
 ```
 val obj = kRootFile.getObject("FairGeoParSet")
 ```
+returns DataForge-Meta
 
 ---
-### Getting a tree
+### Getting a Tree
 ```
 // one tree
 val tree = kRootFile.getTree("bmndata;15")
@@ -25,7 +26,7 @@ val trees = kRootFile.getTreesList(listOf("tree1", "tree2"))
 
 ---
 
-### Getting a branch
+### Getting a Branch
 ```
 // one branch
 val branch = kRootFile.getBranch(tree, "StsVector")
@@ -36,7 +37,7 @@ val branches = kRootFile.getBranchesList(listOf("StsVector", "StsHit"))
 
 ---
 
-## Getting an event
+## Getting an Event
 ```
 // one entry
 val event = readBranchData(tree, branch, entry = 6)
