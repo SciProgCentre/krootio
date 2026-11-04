@@ -143,19 +143,20 @@ class KRootFile private constructor(
         val entry = if (';' in path) objectEntries.firstOrNull { it.metaKey == path }
         else objectEntries.filter { it.path == path }.maxByOrNull { it.cycle }
         val value = entry?.value ?: error("object not found: $path")
-
-        return Meta {
-            val onPath = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
-            val seen: MutableMap<Any, String> = java.util.IdentityHashMap()
-            val alloc = NameAllocator()
-            if (value is Map<*, *>) {
-                seen[value] = ""
-                value.forEach { (k, v) -> putAny(alloc.allocate(k.toString()), v, onPath, seen) }
+        val onPath = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+        val seen: MutableMap<Any, Int> = java.util.IdentityHashMap()
+        val cache = mutableListOf<Meta>()
+        return if (value is Map<*,*>) {
+                seen[value] = 0
+                cache.add(Meta.EMPTY)
+                val alloc = NameAllocator()
+                Meta { value.forEach { k, v -> putAny(alloc.allocate(k.toString()), v, onPath, seen, cache) }  }
+                    .also { cache[0] = it }
             } else {
-                putAny("value", value, onPath, seen)
+                Meta { putAny("value", value, onPath, seen, cache) }
             }
-        }
     }
+
 
     /**
      * Returns the tree at the given path as a typed [BranchView], resolving it on first

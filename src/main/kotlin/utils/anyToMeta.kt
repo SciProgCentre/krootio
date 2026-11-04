@@ -58,7 +58,8 @@ fun MutableMeta.putAny(
     key: String,
     value: Any?,
     onPath: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap()),
-    seen: MutableMap<Any, String> = java.util.IdentityHashMap(),
+    seen: MutableMap<Any, Int> = java.util.IdentityHashMap(),
+    cache: MutableList<Meta> = mutableListOf(),
     path: String = "",
     selfPath: String? = null,
 ) {
@@ -70,22 +71,25 @@ fun MutableMeta.putAny(
         is MetaRepr -> k put value.toMeta()
 
         is Map<*, *> -> {
-            val firstPath = seen[value]
-            if (firstPath != null) {
+            val firstIdx = seen[value]
+            if (firstIdx != null) {
                 k put Meta {
-                    "_ref" put firstPath
-                    (value["@class"] as? String)?.let { "_class" put it }
+                    "_ref" put firstIdx
+                    (value["@class"] as? String)?.let { "_typename" put it }
                 }
                 return
             }
-            seen[value] = here
+            val idx = cache.size
+            cache.add(Meta.EMPTY)
+            seen[value] = idx
             onPath.add(value)
             val alloc = NameAllocator()
-            k put Meta {
-                value.forEach { (kk, vv) ->
-                    putAny(alloc.allocate(kk.toString()), vv, onPath, seen, here)
+            val m = Meta {
+                value.forEach { kk, vv ->
+                    putAny(alloc.allocate(kk.toString()), vv, onPath, seen, cache, here)
                 }
             }
+            k put m
             onPath.remove(value)
         }
 
@@ -100,7 +104,7 @@ fun MutableMeta.putAny(
                 }
                 onPath.add(value)
                 val items = value.mapIndexed { i, e ->
-                    val tmp = Meta { putAny(ELEMENT, e, onPath, seen, here, selfPath = "$here[$i]") }
+                    val tmp = Meta { putAny(ELEMENT, e, onPath, seen, cache,here, selfPath = "$here[$i]") }
                     tmp[ELEMENT] ?: Meta.EMPTY
                 }
                 setIndexed(Name.of(k), items)

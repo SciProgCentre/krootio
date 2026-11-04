@@ -7,15 +7,18 @@ import java.io.File
 
 fun main() {
     getGeometryExample()
-    getEventsExample()
+   // getEventsExample()
 }
 
 private fun getGeometryExample() {
-    val kRootFile = KRootFile.open("../bmnsim.root")
+    val kRootFile = KRootFile.open("../../Desktop/bmnsim.root")
 
     val obj = kRootFile.getObject("FairGeoParSet")
 
     File("./FairGeoParSet.json").writeText(obj.toJson().toString())
+
+    val json = File("./FairGeoParSet.json").readText()
+
 }
 
 private fun getEventsExample() {

@@ -75,5 +75,3 @@ Also, you can get all file structure in Meta:
 ```
 val metaRoot = kRootFile.toMeta()
 ```
-
----

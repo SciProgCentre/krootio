@@ -23,6 +23,8 @@ dependencies {
     implementation(libs.bundles.compression)
 
     testImplementation(libs.junit.jupiter)
+
+    // implementation("space.kscience:cern-root-loader:0.5.2")
 }
 
 kotlin {
