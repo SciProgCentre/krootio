@@ -106,46 +106,18 @@ class KRootFile private constructor(
     }
 
     /**
-    * Finds all objects of the given class anywhere in the file, including ones nested inside other objects
-    * (e.g. TGeoManager inside FairGeoParSet).
-    *
-    * @param className ROOT class name, e.g. "TGeoManager"
-    * @return one node per found object, named by its fName (or [className] if it has none); empty if nothing found
-    */
-    fun getObjectsByClass(className: String): Meta = Meta {
-        val alloc = NameAllocator()
-        val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
-
-        fun find(value: Any?, path: String) {
-            if (value == null || !visited.add(value)) return
-            when (value) {
-                is Map<*, *> -> {
-                    if (value["@class"] == className) {
-                        putAny(alloc.allocate(value["fName"] as? String ?: className), value)  // было: alloc.allocate(path)
-                        return
-                    }
-                    value.forEach { (k, v) -> find(v, "$path.$k") }
-                }
-                is List<*> -> value.forEachIndexed { i, v -> find(v, "$path[$i]") }
-            }
-        }
-
-        objectEntries.forEach { find(it.value, it.metaKey) }
-    }
-
-    /**
      * Returns a top-level object of the file by its key, like TFile::Get in ROOT.
      *
      * @param path key as "name;cycle", or just "name" to take the latest cycle
+     * @param cache keep objects for $ref
      * @return the object's fields at the root of the Meta; non-object values (e.g. TObjString) under value
      */
-    fun getObject(path: String): Meta {
+    fun getObject(path: String, cache: MutableList<Meta> = mutableListOf()): Meta {
         val entry = if (';' in path) objectEntries.firstOrNull { it.metaKey == path }
         else objectEntries.filter { it.path == path }.maxByOrNull { it.cycle }
         val value = entry?.value ?: error("object not found: $path")
         val onPath = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
         val seen: MutableMap<Any, Int> = java.util.IdentityHashMap()
-        val cache = mutableListOf<Meta>()
         return if (value is Map<*,*>) {
                 seen[value] = 0
                 cache.add(Meta.EMPTY)
