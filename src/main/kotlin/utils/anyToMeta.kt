@@ -74,7 +74,7 @@ fun MutableMeta.putAny(
             val firstIdx = seen[value]
             if (firstIdx != null) {
                 k put Meta {
-                    "_ref" put firstIdx
+                    "\$ref" put firstIdx
                     (value["@class"] as? String)?.let { "_typename" put it }
                 }
                 return
@@ -90,6 +90,7 @@ fun MutableMeta.putAny(
                 }
             }
             k put m
+            cache[idx] = m
             onPath.remove(value)
         }
 
