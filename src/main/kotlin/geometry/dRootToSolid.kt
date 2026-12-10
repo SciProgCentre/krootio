@@ -1,4 +1,4 @@
-package build
+package space.kscience.krootio.geometry
 
 import space.kscience.dataforge.meta.*
 import space.kscience.dataforge.names.Name
@@ -11,7 +11,6 @@ import space.kscience.kmath.geometry.euclidean3d.fromRotationMatrix
 import space.kscience.kmath.linear.VirtualMatrix
 import space.kscience.visionforge.MutableVisionContainer
 import space.kscience.visionforge.solid.*
-import space.kscience.visionforge.solid.SolidMaterial.Companion.MATERIAL_COLOR_KEY
 import space.kscience.visionforge.solid.invoke
 import kotlin.math.PI
 import kotlin.math.cos

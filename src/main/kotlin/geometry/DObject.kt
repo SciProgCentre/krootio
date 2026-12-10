@@ -1,6 +1,5 @@
-package build
+package space.kscience.krootio.geometry
 
-import kotlinx.serialization.json.Json
 import space.kscience.dataforge.meta.*
 import space.kscience.dataforge.meta.get
 import space.kscience.dataforge.misc.Named

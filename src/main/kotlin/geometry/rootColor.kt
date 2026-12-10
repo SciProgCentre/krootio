@@ -1,4 +1,4 @@
-package build
+package space.kscience.krootio.geometry
 
 public object RootColors {
     private val colorMap = MutableList(924) { "white" }

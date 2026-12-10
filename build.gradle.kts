@@ -10,7 +10,7 @@ application {
 }
 
 group = "space.kscience.krootio"
-version = "1.0-SNAPSHOT"
+version = "1.0"
 
 repositories {
     mavenCentral()

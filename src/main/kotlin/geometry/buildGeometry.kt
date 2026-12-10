@@ -1,4 +1,4 @@
-package visionforge
+package space.kscience.krootio.geometry
 
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.get
