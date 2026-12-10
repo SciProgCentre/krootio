@@ -85,6 +85,7 @@ fun MutableMeta.putAny(
             onPath.add(value)
             val alloc = NameAllocator()
             val m = Meta {
+                (value["@class"] as? String)?.let { "_typename" put it }
                 value.forEach { kk, vv ->
                     putAny(alloc.allocate(kk.toString()), vv, onPath, seen, cache, here)
                 }
@@ -104,11 +105,11 @@ fun MutableMeta.putAny(
                     return
                 }
                 onPath.add(value)
-                val items = value.mapIndexed { i, e ->
+                val items = value.filterNotNull().mapIndexed { i, e ->
                     val tmp = Meta { putAny(ELEMENT, e, onPath, seen, cache,here, selfPath = "$here[$i]") }
                     tmp[ELEMENT] ?: Meta.EMPTY
                 }
-                setIndexed(Name.of(k), items)
+                setIndexed(Name.of(k, "arr"), items)
                 onPath.remove(value)
             }
         }

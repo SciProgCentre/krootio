@@ -1,24 +1,19 @@
 package space.kscience.krootio
 
-import space.kscience.dataforge.meta.toJson
-import space.kscience.krootio.event.readBranchesData
-import space.kscience.krootio.utils.KRootFile
 import java.io.File
+import visionforge.DGeoManager
+import space.kscience.dataforge.meta.toJson
+import space.kscience.krootio.utils.KRootFile
+import space.kscience.krootio.event.readBranchesData
+import visionforge.buildGeometry
 
 fun main() {
-    getGeometryExample()
-   // getEventsExample()
+    // getGeometryExample()
+    // getEventsExample()
 }
 
-private fun getGeometryExample() {
-    val kRootFile = KRootFile.open("../../Desktop/bmnsim.root")
-
-    val obj = kRootFile.getObject("FairGeoParSet")
-
-    File("./FairGeoParSet.json").writeText(obj.toJson().toString())
-
-    val json = File("./FairGeoParSet.json").readText()
-
+private fun getGeometryExample(): DGeoManager {
+    return buildGeometry("Desktop/bmnsim.root", "FairGeoParSet", "Magnet")
 }
 
 private fun getEventsExample() {

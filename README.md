@@ -1,20 +1,31 @@
 ## Usage
 
 ---
-
-### First, get a Kotlin object storing your root file structure.
+### Getting geometry as DGeoManager
 ```
-val kRootFile = KRootFile.open("/path/file.root")
+val dGeoManager = buildGeometry("file.root", "FairGeoParSet", "Magnet")
 ```
-
 ---
-### Getting geometry
+### Getting geometry as Meta.
 ```
-val obj = kRootFile.getObject("FairGeoParSet")
+val kRootFile = KRootFile.open(path) 
+val cache = mutableListOf<Meta>() 
+val metaGeometry = kRootFile.getObject(key, cache) 
 ```
-returns DataForge-Meta
-
 ---
+## Getting an Event
+```
+// one entry
+val event = readBranchData(tree, branch, entry = 6)
+
+// several entries
+val events = readBranchData(tree, branch, entryStart = 6, entryStop = 7)
+
+// several branches
+val events = readBranchesData(tree, listOf(branch1, branch2), entryStart = 1, entryStop = 100)
+```
+---
+
 ### Getting a Tree
 ```
 // one tree
@@ -37,41 +48,7 @@ val branches = kRootFile.getBranchesList(listOf("StsVector", "StsHit"))
 
 ---
 
-## Getting an Event
-```
-// one entry
-val event = readBranchData(tree, branch, entry = 6)
-
-// several entries
-val events = readBranchData(tree, branch, entryStart = 6, entryStop = 7)
-
-// several branches
-val events = readBranchesData(tree, listOf(branch1, branch2), entryStart = 1, entryStop = 100)
-```
-### The event stores as DataForge-Meta
-
----
-
 ### Then close the kRootFile
 ```
 kRootFile.close()
-```
-
----
-
-## Tree and Branch
-
-*We don't store trees and branches in Meta by default because in such case we would convert 
-```Meta -> BranchView``` every time we are trying to get event and call readBranchData()*
-
-But you can convert them if needed
-
-```
-val metaTree = tree.toMeta()
-val metaBranch = branch.toMeta()
-```
-
-Also, you can get all file structure in Meta:
-```
-val metaRoot = kRootFile.toMeta()
 ```

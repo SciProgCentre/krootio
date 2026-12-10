@@ -1,6 +1,8 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    kotlin("plugin.serialization") version "2.0.21"
     application
+    `maven-publish`
 }
 
 application {
@@ -15,16 +17,24 @@ repositories {
     maven("https://repo.kotlin.link")
 }
 
+publishing {
+    publications {
+        create<MavenPublication>("maven") {
+            from(components["java"])
+        }
+    }
+}
+
 dependencies {
     testImplementation(libs.kotlin.test)
-
-    implementation(libs.dataforge.meta)
 
     implementation(libs.bundles.compression)
 
     testImplementation(libs.junit.jupiter)
 
-    // implementation("space.kscience:cern-root-loader:0.5.2")
+    implementation("space.kscience:dataforge-meta:0.13.0")
+
+    implementation("space.kscience:visionforge-jupyter-common-jvm:0.5.2")
 }
 
 kotlin {
