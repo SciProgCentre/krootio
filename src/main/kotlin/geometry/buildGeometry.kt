@@ -12,7 +12,7 @@ private fun Meta.findVolume(name: String? = null): Meta? =
 /**
  * Reads geometry from a ROOT file and returns it as a [DGeoManager]
  *
- * @param path path to the .root file.
+ * @param path .root file
  * @param key object key in the file: "name;cycle" or just "name" (latest cycle is used)
  * @param volume fName of the volume to extract; if null, the whole geometry
  * @return [DGeoManager] wrapping the found geometry (or volume) with the $ref cache; the file closed after reading.
