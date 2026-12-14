@@ -32,7 +32,7 @@ dependencies {
 
     testImplementation(libs.junit.jupiter)
 
-    implementation("space.kscience:dataforge-meta:0.13.0")
+    implementation(libs.dataforge.meta)
 
     implementation("space.kscience:visionforge-jupyter-common-jvm:0.5.2")
 }
