@@ -1,11 +1,11 @@
 package space.kscience.krootio
 
 import java.io.File
-import visionforge.DGeoManager
 import space.kscience.dataforge.meta.toJson
 import space.kscience.krootio.utils.KRootFile
 import space.kscience.krootio.event.readBranchesData
-import visionforge.buildGeometry
+import space.kscience.krootio.geometry.DGeoManager
+import space.kscience.krootio.geometry.buildGeometry
 
 fun main() {
     // getGeometryExample()
