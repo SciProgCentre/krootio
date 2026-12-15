@@ -1,12 +1,7 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
-    application
     `maven-publish`
-}
-
-application {
-    mainClass.set("space.kscience.krootio.MainKt")
 }
 
 group = "space.kscience.krootio"
@@ -17,33 +12,36 @@ repositories {
     maven("https://repo.kotlin.link")
 }
 
-publishing {
-    publications {
-        create<MavenPublication>("maven") {
-            from(components["java"])
-        }
-    }
-}
-
-dependencies {
-    testImplementation(libs.kotlin.test)
-
-    implementation(libs.bundles.compression)
-
-    testImplementation(libs.junit.jupiter)
-
-    implementation(libs.dataforge.meta)
-
-    implementation("space.kscience:visionforge-jupyter-common-jvm:0.5.2")
-}
-
 kotlin {
     jvmToolchain(25)
+
+    jvm {
+        mainRun {
+            mainClass.set("space.kscience.krootio.MainKt")
+        }
+    }
+
+    sourceSets {
+        commonMain.dependencies {
+            implementation(libs.dataforge.meta)
+        }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
+        }
+        jvmMain.dependencies {
+            implementation(libs.bundles.compression)
+            implementation(libs.visionforge.jupyter.common)
+        }
+        jvmTest.dependencies {
+            implementation(libs.junit.jupiter)
+        }
+    }
+
 }
 
-tasks.test {
+tasks.named<Test>("jvmTest") {
     useJUnitPlatform()
-    maxHeapSize = "2g"
+    maxHeapSize = "2G"
     testLogging {
         events("failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
