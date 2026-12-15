@@ -1,5 +1,5 @@
 [versions]
-kotlin = "2.4.20"
+kotlin = "2.5.0"
 dataforge = "0.12.0"
 lz4 = "1.8.0"
 xz = "1.10"
@@ -22,3 +22,4 @@ compression = ["lz4", "xz", "zstd"]
 [plugins]
 kotlin-multiplatform= { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+maven-publish = {id = "com.vanniktech.maven.publish", version = "0.37.0"}

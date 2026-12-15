@@ -1,0 +1,8 @@
+<component name="ArtifactManager">
+  <artifact type="jar" name="krootio-jvm-1.0-dev">
+    <output-path>$PROJECT_DIR$/build/libs</output-path>
+    <root id="archive" name="krootio-jvm-1.0-dev.jar">
+      <element id="module-output" name="krootio.jvmMain" />
+    </root>
+  </artifact>
+</component>
